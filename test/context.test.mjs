@@ -67,15 +67,37 @@ test('進め方は既定で、利用者とプロジェクトの決めごとが�
   }
 });
 
-test('dotagents.jsonc の無いリポジトリーでも、入れる提案は入らず、空の dotagents.jsonc と同じ文脈で動く', () => {
+test('dotagents.jsonc の無いリポジトリーでも、入れる提案は入らず、何も宣言していない dotagents.jsonc と同じ文脈で動く', () => {
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'dotagents-context-'));
   fs.mkdirSync(path.join(repo, '.git'));
   fs.mkdirSync(path.join(repo, 'src'));
-  const declared = project({});
+  // チェックの要らないプロジェクトは、空の checks を書く。書かなければ、オーケストレーターに、書くことの提案が入る(下のテスト)。
+  const declared = project({ checks: {} });
   fs.mkdirSync(path.join(declared, '.git'));
   for (const role of ['orchestrator', 'builder', 'reviewer', 'worker']) {
-    for (const cwd of [repo, path.join(repo, 'src')]) assert.equal(contextFor({ role, cwd }), contextFor({ role, cwd: declared }), role);
+    for (const cwd of [repo, path.join(repo, 'src')]) {
+      assert.equal(contextFor({ role, cwd }), contextFor({ role, cwd: declared }), role);
+      assert.doesNotMatch(contextFor({ role, cwd }), /# このプロジェクトの設定/, role);
+    }
   }
+});
+
+// 宣言が無いと、チェックのコマンドがどのエージェントにも伝わらず、ビルダーとレビュアーに重いチェックを実行させない hook も働かない。
+test('dotagents.jsonc があって checks を書いていないときだけ、オーケストレーターに、checks を書くことの提案が入る', () => {
+  const notice = /## チェックのコマンド\n\n`\.agents\/dotagents\.jsonc` に `checks` が無いので、[^\n]*hook も働かない。プロジェクトにある既存のコマンドから選んで `checks` に書くことを、利用者に提案する\(チェックが要らないプロジェクトは、`"checks": \{\}` と書けば、この文は出ない\)。/;
+  for (const declaration of [{}, { delegated: ['tag'] }, { decisions: ['a'] }]) {
+    const cwd = project(declaration);
+    assert.match(contextFor({ role: 'orchestrator', cwd }), notice, JSON.stringify(declaration));
+    assert.match(contextFor({ role: 'orchestrator', cwd, host: 'codex' }), notice);
+    for (const role of ['builder', 'reviewer', 'worker']) assert.doesNotMatch(contextFor({ role, cwd }), /`checks` が無い/, role);
+  }
+  // 空の checks は「要らない」の宣言で、コマンドを 1 つでも書いていれば、それが入る。
+  for (const declaration of [{ checks: {} }, { checks: { edit: 'biome check {file}' } }, { checks: { push: 'npm run check' }, delegated: ['tag'] }]) {
+    for (const role of ['orchestrator', 'builder', 'reviewer', 'worker']) assert.doesNotMatch(contextFor({ role, cwd: project(declaration) }), /`checks` が無い/, role);
+  }
+  // 設定ファイルの無いリポジトリーと、読めない設定ファイルには入れない。
+  assert.doesNotMatch(contextFor({ role: 'orchestrator', cwd: fs.mkdtempSync(path.join(os.tmpdir(), 'dotagents-context-')) }), /`checks` が無い/);
+  assert.doesNotMatch(contextFor({ role: 'orchestrator', cwd: project('{ "delegated": , }') }), /`checks` が無い/);
 });
 
 test('読めない dotagents.jsonc は、行と列を添えて、オーケストレーターに知らせる', () => {
@@ -95,9 +117,10 @@ test('dotagents.jsonc は注釈と末尾のカンマを許し、古い dotagents
   const old = fs.mkdtempSync(path.join(os.tmpdir(), 'dotagents-context-'));
   fs.mkdirSync(path.join(old, '.agents'));
   fs.writeFileSync(path.join(old, '.agents', 'dotagents.json'), JSON.stringify({ decisions: ['古い名前の決定'], checks: { push: 'make' } }));
+  const none = fs.mkdtempSync(path.join(os.tmpdir(), 'dotagents-context-'));
   for (const role of ['orchestrator', 'builder', 'reviewer', 'worker']) {
     assert.doesNotMatch(contextFor({ role, cwd: old }), /古い名前の決定|push: `make`/, role);
-    assert.equal(contextFor({ role, cwd: old }), contextFor({ role, cwd: project({}) }), role);
+    assert.equal(contextFor({ role, cwd: old }), contextFor({ role, cwd: none }), role);
   }
 });
 
@@ -130,6 +153,7 @@ test('ロールごとに入る分野は、メインのセッションと、サ�
       assert.doesNotMatch(text, /^#### /m, role);
     }
   }
-  // 設定が何も無ければ、プロジェクトの設定の H1 は出さない。
-  assert.doesNotMatch(contextFor({ role: 'orchestrator', cwd: project({}) }), /# このプロジェクトの設定/);
+  // 伝えることが何も無ければ、プロジェクトの設定の H1 は出さない。
+  assert.doesNotMatch(contextFor({ role: 'orchestrator', cwd: project({ checks: {} }) }), /# このプロジェクトの設定/);
+  for (const role of ['builder', 'reviewer', 'worker']) assert.doesNotMatch(contextFor({ role, cwd: project({}) }), /# このプロジェクトの設定/, role);
 });

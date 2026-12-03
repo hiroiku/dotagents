@@ -64,7 +64,13 @@ const DECISIONS_NOTICE = '`.agents/dotagents.jsonc` の `decisions` は非推奨
 // ビルダーとレビュアーが実行しないチェック。
 const HEAVY = { push: ['push 時', 'バッチを push する前'], release: ['リリース前', 'リリースの前'] };
 
-function projectFacts({ role, value, error }) {
+// 設定ファイルはあるのに `checks` を書いていないプロジェクトでは、チェックのコマンドがどのエージェントにも伝わらず、ビルダーと
+// レビュアーに重いチェックを実行させない hook も働かない。書くことの提案を、利用者と話すオーケストレーターにだけ入れる。
+// 設定ファイルの無いリポジトリーには入れない(ハーネスを入れていないリポジトリーに、入れる提案をしない)。
+// チェックの要らないプロジェクトは、`"checks": {}` と書けば、この文は出ない。
+const CHECKS_NOTICE = '`.agents/dotagents.jsonc` に `checks` が無いので、チェックのコマンドがエージェントに伝わらず、ビルダーとレビュアーに push 時とリリース前のチェックを実行させない hook も働かない。プロジェクトにある既存のコマンドから選んで `checks` に書くことを、利用者に提案する(チェックが要らないプロジェクトは、`"checks": {}` と書けば、この文は出ない)。';
+
+function projectFacts({ role, value, error, declared }) {
   const parts = [];
   if (role === 'orchestrator' && error) parts.push(`dotagents.jsonc を読めなかったので、無いものとして動いている。次のエラーを利用者に伝える。\n\nエラー: ${error}`);
   const decisions = list(value.decisions);
@@ -79,6 +85,8 @@ function projectFacts({ role, value, error }) {
     const heavy = checks.filter((key) => key in HEAVY).map((key) => HEAVY[key]);
     if (heavy.length && (role === 'builder' || role === 'reviewer')) lines.push('', `${heavy.map(([label]) => label).join('と')}のチェックのコマンドは、${heavy.map(([, when]) => when).join('と')}に、メインのセッションで 1 回だけ実行する。このエージェントがそのまま実行すると、hook がブロックする。対象を絞った実行はブロックしない。`);
     parts.push(lines.join('\n'));
+  } else if (role === 'orchestrator' && declared && !error && value.checks === undefined) {
+    parts.push(`## チェックのコマンド\n\n${CHECKS_NOTICE}`);
   }
   if (role === 'orchestrator') {
     const delegated = list(value.delegated);
@@ -97,9 +105,9 @@ export function standingSize(role) {
 
 // host は、文を受け取るホスト。スキルを、そのホストでエージェントが見る名前で指す。
 export function contextFor({ role = 'orchestrator', cwd = process.cwd(), shared = true, host = 'claude' } = {}) {
-  const { value, error } = readDeclaration(cwd);
+  const { file, value, error } = readDeclaration(cwd);
   const parts = [nameSkills(standing(role, shared).join('\n\n'), namingFor(host))];
-  const facts = projectFacts({ role, value, error });
+  const facts = projectFacts({ role, value, error, declared: Boolean(file) });
   if (facts) parts.push(facts);
   return parts.join('\n\n');
 }
