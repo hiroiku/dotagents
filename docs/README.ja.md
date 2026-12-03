@@ -10,7 +10,7 @@ AI のコーディングエージェント向けのハーネスです。次の�
 
 ## 機能
 
-- **ロールごとの指示**: 各ロールは、必要な指示を毎回すべて読み込みます。常時読み込まれる文は、オーケストレーターで約 9,110 字、ビルダーで約 6,260 字、レビュアーで約 6,770 字です。スキルとして残しているのは、利用者が頼んだときに使う `architecture`、`prompting`、`releases`、`triage` だけです。
+- **ロールごとの指示**: 各ロールは、必要な指示を毎回すべて読み込みます。常時読み込まれる文は、オーケストレーターで約 9,750 字、ビルダーで約 6,600 字、レビュアーで約 7,110 字です。スキルとして残しているのは、決まった場面でだけ使う `architecture`、`ci`、`prompting`、`releases`、`triage` だけです。
 - **git の運用と設計の固定**: git は trunk(デフォルトブランチにマージし、tag でリリースする)、アーキテクチャーは layered(依存を内側へ向ける 6 つの層)に固定しています。プロジェクトごとには選べません。git の運用は、hook が守る共有ブランチと、PR の base も決めます。合わないプロジェクトでは、利用者の指示とプロジェクトの決めごと(AGENTS.md、`ARCHITECTURE.md`)が優先します。
 - **hook による制御**: hook で強制できる決まりは、指示の文ではなく hook で扱います。対象は、外部に影響する操作、サブエージェントが実行する push 時とリリース前のチェック、下の表の 2 つの手順、AI の署名(`allowAiAttribution` で許可しない限り)です。チェックそのものはプロジェクトのコマンドで、`dotagents.jsonc` の `checks` に書いたコマンドがエージェントに伝わります。ハーネスはチェックを実行しません。時間の上限やエージェントの数の上限は、ハーネスにはありません。
 - **利用者への確認**: 取り消せることは、エージェントが自分で決めます。利用者に確認するのは、外部に影響する操作だけです。共有ブランチと tag への push、`gh` での PR のマージ、リリース、workflow の起動、リポジトリー設定の変更、指示ファイルと `dotagents.jsonc` の書き換え、他者への連絡が該当します。プロジェクト自身のコマンドは判定しません。どの操作を確認の対象にするかはプロジェクトの判断なので、`terraform apply` や `npm publish` で確認したいプロジェクトは、各ツールの権限の設定(Claude Code なら `permissions` の `ask` など)に書いてください。確認なしで進めてよい種類は、`dotagents.jsonc` に書いて委任できます。
@@ -159,7 +159,7 @@ Codex は `AGENTS.md` をそのまま読みます。Claude Code も、2.1.277 �
 | `plugin/core/` | 常時読み込まれる「dotagents の既定のルール」の部分(分野と話題ごとのファイル)。順番と、どのロールがどの部分を読むかは、`plugin/src/context.mjs` の `OUTLINE` にあります。 |
 | `plugin/agents/` | `builder`(ビルダー)と `reviewer`(レビュアー)。Claude Code のエージェント、Codex の TOML、Antigravity のエージェントは、ここから生成します。どれもモデルを指定せず、呼び出す側と利用者の設定に従います。Codex の TOML は、先頭に dotagents が生成した印の行を持ち、印の無い同じ名前のファイルは上書きしません。 |
 | `plugin/schema/` | `.agents/dotagents.jsonc` の JSON Schema。各項目の説明を書く 1 か所です。エディターが補完に使い、エージェントにはパスを伝えます。hook は読みません。 |
-| `plugin/skills/` | `architecture`、`prompting`、`releases`、`triage`。 |
+| `plugin/skills/` | `architecture`、`ci`、`prompting`、`releases`、`triage`。 |
 | `plugin/src/` | `guard.mjs`(どのツールからも呼ぶ 1 つの判定)、`context.mjs` など。 |
 | `plugin/dotagents.mjs` | hook の入口。`plugin/src/` のモジュールと `plugin/core/` の文を 1 つにまとめたもので、ファイルを読まずに文を組み立てます。`tools/bundle.mjs` が生成するもので、手で編集しません。古いとテストが失敗します。 |
 | `plugin/hosts/` | Claude Code、Codex、Antigravity の hook の定義。どれも `plugin/dotagents.mjs` を呼びます。 |
