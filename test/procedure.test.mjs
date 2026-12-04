@@ -251,7 +251,7 @@ function repository(branch, setup = () => {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dotagents-repo-'));
   const git = (...args) => execFileSync('git', args, { cwd: dir, stdio: 'ignore' });
   git('init', '-q', '-b', branch);
-  git('commit', '-q', '--allow-empty', '-m', 'a');
+  git('-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'a');
   git('remote', 'add', 'origin', 'https://github.com/o/r.git');
   setup(git);
   return dir;
