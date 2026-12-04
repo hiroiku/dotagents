@@ -107,7 +107,7 @@ test('schema の rules は、ハーネスが読む決まりと、決まりごと
   // 既定(先頭の強さ)は、確認かブロックである。読めない行を既定に倒しても、確認は外れない。
   for (const [name, rule] of Object.entries(RULES)) assert.ok(['ask', 'deny'].includes(rule.strengths[0]), name);
   // 線そのものを動かすか、保護を外す決まりは、弱められない。
-  for (const name of ['git:rewrite', 'github:bypass-protection', 'agent:edit-policy']) assert.deepEqual(RULES[name].strengths, ['ask'], name);
+  for (const name of ['git:rewrite', 'github:bypass-protection', 'agent:edit-rules']) assert.deepEqual(RULES[name].strengths, ['ask'], name);
 });
 
 test('schema が列挙する任せられる種類は、guard が任せられる種類と一致する', () => {
@@ -136,13 +136,13 @@ test('README の設定ファイルの例は、schema を通り、先頭に $sche
 test('schema は、正しい設定を通し、書き間違いを示す', () => {
   assert.deepEqual(errors(schema, {}), []);
   assert.deepEqual(errors(schema, { $schema: URL_OF_SCHEMA, protected: ['staging'], delegated: ['push:develop'], checks: { push: 'npm run check' }, allowAiAttribution: false, decisions: ['a'] }), []);
-  assert.deepEqual(errors(schema, { rules: { 'git:push': { develop: 'allow', staging: 'ask' }, 'git:rewrite': { staging: 'ask' }, 'github:merge-pr': 'allow', 'github:run-workflow': { 'deploy.yml': 'allow' }, 'agent:credit-ai': 'allow', 'check:run-in-subagent': { push: 'deny' }, 'git:merge-to-follow': 'deny' } }), []);
-  for (const value of ['deny', 'ask', 'allow', { 'nightly.yml': 'allow', '*': 'deny' }]) assert.deepEqual(errors(schema, { rules: { 'ci:schedule': value } }), [], JSON.stringify(value));
-  for (const value of ['tell', { 'nightly.yml': 'tell' }, { '': 'allow' }, ['nightly.yml']]) assert.ok(errors(schema, { rules: { 'ci:schedule': value } }).length > 0, JSON.stringify(value));
+  assert.deepEqual(errors(schema, { rules: { 'git:push': { develop: 'allow', staging: 'ask' }, 'git:rewrite': { staging: 'ask' }, 'github:merge-pr': 'allow', 'github:run-workflow': { 'deploy.yml': 'allow' }, 'agent:credit-ai': 'allow', 'check:run-in-subagent': { push: 'deny' }, 'git:update-by-merge': 'deny' } }), []);
+  for (const value of ['deny', 'ask', 'allow', { 'nightly.yml': 'allow', '*': 'deny' }]) assert.deepEqual(errors(schema, { rules: { 'ci:add-schedule': value } }), [], JSON.stringify(value));
+  for (const value of ['tell', { 'nightly.yml': 'tell' }, { '': 'allow' }, ['nightly.yml']]) assert.ok(errors(schema, { rules: { 'ci:add-schedule': value } }).length > 0, JSON.stringify(value));
   // 古い delegated には、後から足した決まりを書けない。
   assert.ok(errors(schema, { delegated: ['schedule'] }).length > 0);
   // 知らない決まり、その決まりに書けない強さ、対象を書けない決まりへの表は、書き間違いとして示す。
-  for (const rules of [{ 'git:psuh': 'ask' }, { push: 'allow' }, { 'git:push': 'deny' }, { 'git:push': 'tell' }, { 'git:push': { develop: 'deny' } }, { 'git:rewrite': 'allow' }, { 'git:rewrite': { staging: 'allow' } }, { 'github:bypass-protection': 'allow' }, { 'agent:edit-policy': 'allow' }, { 'agent:credit-ai': 'ask' }, { 'agent:credit-ai': { main: 'allow' } }, { 'git:merge-to-follow': 'allow' }, { 'check:run-in-subagent': { commit: 'deny' } }, { 'check:run-in-subagent': 'allow' }, { 'git:push': ['develop'] }, { 'git:push': { '': 'allow' } }]) {
+  for (const rules of [{ 'git:psuh': 'ask' }, { push: 'allow' }, { 'git:push': 'deny' }, { 'git:push': 'tell' }, { 'git:push': { develop: 'deny' } }, { 'git:rewrite': 'allow' }, { 'git:rewrite': { staging: 'allow' } }, { 'github:bypass-protection': 'allow' }, { 'agent:edit-rules': 'allow' }, { 'agent:credit-ai': 'ask' }, { 'agent:credit-ai': { main: 'allow' } }, { 'git:update-by-merge': 'allow' }, { 'check:run-in-subagent': { commit: 'deny' } }, { 'check:run-in-subagent': 'allow' }, { 'git:push': ['develop'] }, { 'git:push': { '': 'allow' } }]) {
     assert.ok(errors(schema, { rules }).length > 0, JSON.stringify(rules));
   }
   assert.ok(errors(schema, { rules: ['git:push'] }).length > 0);

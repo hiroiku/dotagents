@@ -54,10 +54,10 @@ test('rules に任せると書いた操作と、読めなかった行は、オ�
   // 確認にしただけの決まり、弱められない決まり、AI の関与の記述は、任せた操作に並べない。
   assert.equal(allowed({ rules: { 'git:push': { staging: 'ask' }, 'git:rewrite': 'ask', 'agent:credit-ai': 'allow' } }), undefined);
   // 定期実行で動く workflow の追加は、認めた(allow)ときだけ並べる。ブロックにした対象は、確認にした対象と同じく、除く対象として並べる。
-  assert.equal(allowed({ rules: { 'ci:schedule': 'allow' } }), '定期実行で動く workflow の追加');
-  assert.equal(allowed({ rules: { 'ci:schedule': { 'nightly.yml': 'allow' } } }), '定期実行で動く workflow の追加(nightly.yml)');
-  assert.equal(allowed({ rules: { 'ci:schedule': { '*': 'allow', 'deploy.yml': 'deny', 'report.yml': 'ask' } } }), '定期実行で動く workflow の追加(deploy.yml、report.yml を除く)');
-  assert.equal(allowed({ rules: { 'ci:schedule': 'ask' } }), undefined);
+  assert.equal(allowed({ rules: { 'ci:add-schedule': 'allow' } }), '定期実行で動く workflow の追加');
+  assert.equal(allowed({ rules: { 'ci:add-schedule': { 'nightly.yml': 'allow' } } }), '定期実行で動く workflow の追加(nightly.yml)');
+  assert.equal(allowed({ rules: { 'ci:add-schedule': { '*': 'allow', 'deploy.yml': 'deny', 'report.yml': 'ask' } } }), '定期実行で動く workflow の追加(deploy.yml、report.yml を除く)');
+  assert.equal(allowed({ rules: { 'ci:add-schedule': 'ask' } }), undefined);
   assert.equal(allowed({ delegated: ['schedule'] }), undefined);
   const cwd = project({ rules: { 'git:push': 'deny', 'git:psuh': 'allow', 'github:merge-pr': 'allow' } });
   const text = contextFor({ role: 'orchestrator', cwd });

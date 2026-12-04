@@ -27,16 +27,16 @@ export const RULES = {
   'git:push': { kind: 'push', label: '共有ブランチへの push', strengths: ['ask', 'allow'], targets: true },
   'git:rewrite': { kind: 'rewrite', label: '共有ブランチの書き換えか削除', strengths: ['ask'], targets: true },
   'git:push-tag': { kind: 'tag', label: 'tag の push', strengths: ['ask', 'allow'], targets: true },
-  'git:merge-to-follow': { kind: 'follow', label: '追従のための merge', strengths: ['deny'], targets: false },
+  'git:update-by-merge': { kind: 'follow', label: '追従のための merge', strengths: ['deny'], targets: false },
   'github:merge-pr': { kind: 'merge', label: 'PR のマージ', strengths: ['ask', 'allow'], targets: true },
   'github:bypass-protection': { kind: 'bypass', label: 'ブランチ保護を迂回するマージ', strengths: ['ask'], targets: false },
   'github:publish-release': { kind: 'release', label: 'リリースの公開や変更', strengths: ['ask', 'allow'], targets: true },
   'github:change-settings': { kind: 'settings', label: 'リポジトリー設定の変更', strengths: ['ask', 'allow'], targets: true },
   'github:run-workflow': { kind: 'workflow', label: 'workflow の起動', strengths: ['ask', 'allow'], targets: true },
-  'github:pr-to-other-base': { kind: 'base', label: 'デフォルトブランチ以外を base にする PR', strengths: ['deny'], targets: false },
-  'ci:schedule': { kind: 'schedule', label: '定期実行で動く workflow の追加', strengths: ['deny', 'ask', 'allow'], targets: true },
+  'github:open-pr-to-other-base': { kind: 'base', label: 'デフォルトブランチ以外を base にする PR', strengths: ['deny'], targets: false },
+  'ci:add-schedule': { kind: 'schedule', label: '定期実行で動く workflow の追加', strengths: ['deny', 'ask', 'allow'], targets: true },
   'agent:edit-instructions': { kind: 'instructions', label: '指示ファイル(AGENTS.md、CLAUDE.md)の書き換え', strengths: ['ask', 'allow'], targets: true },
-  'agent:edit-policy': { kind: 'policy', label: '確認ルール(dotagents.jsonc)の書き換え', strengths: ['ask'], targets: false },
+  'agent:edit-rules': { kind: 'policy', label: '確認ルール(dotagents.jsonc)の書き換え', strengths: ['ask'], targets: false },
   'agent:credit-ai': { kind: 'attribution', label: 'AI の関与を示す記述', strengths: ['deny', 'allow'], targets: false },
   'check:run-in-subagent': { kind: 'pace', label: 'ビルダーとレビュアーによる push 時とリリース前のチェックの実行', strengths: ['deny'], targets: ['push', 'release'] },
   'message:send': { kind: 'message', label: '他者への連絡や共有', strengths: ['ask', 'allow'], targets: true },
@@ -54,7 +54,7 @@ const NAME_OF = Object.fromEntries(Object.entries(RULES).map(([name, rule]) => [
 
 export const labelOf = (kind) => RULES[NAME_OF[kind]]?.label ?? kind;
 export const canAllow = (kind) => RULES[NAME_OF[kind]]?.strengths.includes('allow') === true;
-// 古い `delegated` に書ける種類。`rules` より後に足した決まり(`ci:schedule`)は、古い項目からは読まない。
+// 古い `delegated` に書ける種類。`rules` より後に足した決まり(`ci:add-schedule`)は、古い項目からは読まない。
 export const DELEGABLE = ['push', 'tag', 'merge', 'release', 'settings', 'workflow', 'instructions', 'message'];
 // 任せる(allow)と、確認(ask)の両方を書ける決まり。任せた操作として、オーケストレーターに伝える。
 const entrustable = (rule) => rule.strengths.includes('ask') && rule.strengths.includes('allow');

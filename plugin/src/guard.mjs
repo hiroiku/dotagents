@@ -637,7 +637,7 @@ export function decide(request, given) {
     if (stop) return { decision: 'deny', kind: stop.kind, reason: stop.reason };
   }
   const found = findings(request, declaration, tools);
-  // 定期実行で動く workflow の追加は、既定でブロックする。プロジェクトが `rules` の `ci:schedule` を `ask` にすれば、下の確認に
+  // 定期実行で動く workflow の追加は、既定でブロックする。プロジェクトが `rules` の `ci:add-schedule` を `ask` にすれば、下の確認に
   // 回り、`allow` にすれば通る。足すかを確かめられない書き込みは、`ask` でもブロックして、読める形での書き直しを求める。
   // 利用者も、読めない書き込みが定期実行を足すかは判断できないからである。
   const cron = found.find((finding) => {

@@ -243,7 +243,7 @@ test('git:push で確認にしたブランチは共有ブランチになり、�
 });
 
 test('弱められない決まりと、その決まりに書けない強さは、rules に書いても既定のまま動き、読めなかった行として残る', () => {
-  const rules = { 'git:rewrite': 'allow', 'github:bypass-protection': 'allow', 'agent:edit-policy': 'allow', 'git:push': 'deny', 'git:psuh': 'allow', 'git:merge-to-follow': 'allow', 'github:merge-pr': { main: 'tell' }, 'agent:credit-ai': { main: 'allow' } };
+  const rules = { 'git:rewrite': 'allow', 'github:bypass-protection': 'allow', 'agent:edit-rules': 'allow', 'git:push': 'deny', 'git:psuh': 'allow', 'git:update-by-merge': 'allow', 'github:merge-pr': { main: 'tell' }, 'agent:credit-ai': { main: 'allow' } };
   const cwd = project({ rules });
   const ask = (command) => decide({ tool: 'shell', command, cwd, role: 'orchestrator', canAsk: true }, tools);
   assert.equal(ask('git push --force origin main').decision, 'ask');
@@ -252,7 +252,7 @@ test('弱められない決まりと、その決まりに書けない強さは�
   assert.equal(ask('gh pr merge 12 --squash').decision, 'ask');
   assert.equal(ask('git commit -m "a\n\nCo-Authored-By: Claude <noreply@anthropic.com>"').kind, 'attribution');
   assert.equal(decide({ tool: 'edit', file: '.agents/dotagents.jsonc', cwd, role: 'orchestrator', canAsk: true }, tools).kind, 'policy');
-  assert.deepEqual(readRules({ rules }).ignored, ['"git:rewrite": "allow"', '"github:bypass-protection": "allow"', '"agent:edit-policy": "allow"', '"git:push": "deny"', '"git:psuh"', '"git:merge-to-follow": "allow"', '"github:merge-pr": { "main": "tell" }', '"agent:credit-ai"']);
+  assert.deepEqual(readRules({ rules }).ignored, ['"git:rewrite": "allow"', '"github:bypass-protection": "allow"', '"agent:edit-rules": "allow"', '"git:push": "deny"', '"git:psuh"', '"git:update-by-merge": "allow"', '"github:merge-pr": { "main": "tell" }', '"agent:credit-ai"']);
   // どのオブジェクトにもある名前(constructor など)は、決まりとして読まずに、読めなかった行にする。
   assert.deepEqual(readRules({ rules: { constructor: 'allow', toString: { main: 'allow' }, hasOwnProperty: 'ask' } }).ignored, ['"constructor"', '"toString"', '"hasOwnProperty"']);
   // rules が表でなければ、全体を読まない。
@@ -459,7 +459,7 @@ test('workflow に定期実行を足す書き込みを、既定でブロック�
   assert.equal(added.kind, 'schedule');
   assert.match(added.reason, /weekly\.yml/);
   assert.match(added.reason, /workflow_dispatch/);
-  assert.match(added.reason, /"ci:schedule": \{ "weekly\.yml": "allow" \}/);
+  assert.match(added.reason, /"ci:add-schedule": \{ "weekly\.yml": "allow" \}/);
   // いまある workflow に、定期実行を足す書き換えも止める。確かめる画面の無いホストでも同じである。
   assert.equal(write(cwd, '.github/workflows/ci.yml', PLAIN.replace('  push:\n', '  push:\n  schedule:\n    - cron: "0 3 * * *"\n')).kind, 'schedule');
   assert.equal(write(cwd, path.join(cwd, '.github', 'workflows', 'ci.yml'), 'on: [push, schedule]\n', { canAsk: false }).decision, 'deny');
@@ -521,25 +521,25 @@ test('きっかけを読めない workflow と、BOM の付いた workflow で�
   assert.equal(write(cwd, '.github/workflows/check.yml', `\uFEFF${PLAIN}`), null);
 });
 
-test('ci:schedule の強さと対象で、止め方を変える', () => {
-  assert.equal(write(withWorkflows({ rules: { 'ci:schedule': 'allow' } }), '.github/workflows/weekly.yml', NIGHTLY), null);
-  const asking = withWorkflows({ rules: { 'ci:schedule': 'ask' } });
+test('ci:add-schedule の強さと対象で、止め方を変える', () => {
+  assert.equal(write(withWorkflows({ rules: { 'ci:add-schedule': 'allow' } }), '.github/workflows/weekly.yml', NIGHTLY), null);
+  const asking = withWorkflows({ rules: { 'ci:add-schedule': 'ask' } });
   const asked = write(asking, '.github/workflows/weekly.yml', NIGHTLY);
   assert.equal(asked.decision, 'ask');
   assert.deepEqual(asked.findings, [{ kind: 'schedule', target: 'weekly.yml' }]);
   assert.match(asked.reason, /定期実行で動く workflow の追加\(weekly\.yml\)/);
-  assert.match(asked.reason, /"ci:schedule": \{ "weekly\.yml": "allow" \}/);
+  assert.match(asked.reason, /"ci:add-schedule": \{ "weekly\.yml": "allow" \}/);
   // 確認にしても、ビルダーからの追加はブロックする。
   assert.equal(write(asking, '.github/workflows/weekly.yml', NIGHTLY, { role: 'builder' }).decision, 'deny');
   // 対象は workflow のファイル名である。
-  const table = withWorkflows({ rules: { 'ci:schedule': { 'weekly.yml': 'allow', 'report-*.yml': 'ask' } } });
+  const table = withWorkflows({ rules: { 'ci:add-schedule': { 'weekly.yml': 'allow', 'report-*.yml': 'ask' } } });
   assert.equal(write(table, '.github/workflows/weekly.yml', NIGHTLY), null);
   assert.equal(write(table, '.github/workflows/report-a.yml', NIGHTLY).decision, 'ask');
   assert.equal(write(table, '.github/workflows/other.yml', NIGHTLY).decision, 'deny');
   // 古い delegated からは読まない。書けない強さは読まず、既定のまま止める。
   assert.equal(write(withWorkflows({ delegated: ['schedule'] }), '.github/workflows/weekly.yml', NIGHTLY).decision, 'deny');
-  assert.equal(write(withWorkflows({ rules: { 'ci:schedule': 'tell' } }), '.github/workflows/weekly.yml', NIGHTLY).decision, 'deny');
-  assert.deepEqual(readRules({ rules: { 'ci:schedule': 'tell' } }).ignored, ['"ci:schedule": "tell"']);
+  assert.equal(write(withWorkflows({ rules: { 'ci:add-schedule': 'tell' } }), '.github/workflows/weekly.yml', NIGHTLY).decision, 'deny');
+  assert.deepEqual(readRules({ rules: { 'ci:add-schedule': 'tell' } }).ignored, ['"ci:add-schedule": "tell"']);
   assert.equal(strengthOf(readRules({ delegated: ['schedule'] }), 'schedule', 'weekly.yml'), 'deny');
 });
 
@@ -601,10 +601,10 @@ test('シェルのコマンドでの workflow への書き込みは、中身を�
   assert.match(copied.reason, /workflow_dispatch/);
   // 確認済みフラグでは通らない。通すのは、設定ファイルの行である。
   assert.equal(shell(cwd, `${CONFIRMED}=1 echo x > .github/workflows/ci.yml`, { canAsk: false }).decision, 'deny');
-  assert.equal(shell(withWorkflows({ rules: { 'ci:schedule': 'allow' } }), 'echo x > .github/workflows/ci.yml'), null);
+  assert.equal(shell(withWorkflows({ rules: { 'ci:add-schedule': 'allow' } }), 'echo x > .github/workflows/ci.yml'), null);
   // 確認にしたプロジェクトでも、中身を読めない書き込みはブロックして、読める形での書き直しだけを求める。
   // 認める行を案内すると、その workflow への定期実行の追加そのものを認めることになる。
-  const asking = withWorkflows({ rules: { 'ci:schedule': 'ask' } });
+  const asking = withWorkflows({ rules: { 'ci:add-schedule': 'ask' } });
   for (const extra of [{}, { canAsk: false }, { role: 'builder' }]) {
     const unread = shell(asking, 'echo x > .github/workflows/ci.yml', extra);
     assert.equal(unread.decision, 'deny');
@@ -619,7 +619,7 @@ test('シェルのコマンドでの workflow への書き込みは、中身を�
   assert.equal(shell(asking, `${CONFIRMED}=1 cp .github/workflows/nightly.yml .github/workflows/weekly.yml`, { canAsk: false }), null);
   // シェルが名前を広げる書き込み先は、どの workflow にも当たりうるので、表の中でいちばん厳しい強さで読む。
   const wide = 'sed -i s/a/b/ .github/workflows/*.yml';
-  assert.equal(shell(withWorkflows({ rules: { 'ci:schedule': { '*.yml': 'allow', 'deploy.yml': 'deny' } } }), wide).decision, 'deny');
-  assert.equal(shell(withWorkflows({ rules: { 'ci:schedule': { '*': 'allow' } } }), wide), null);
+  assert.equal(shell(withWorkflows({ rules: { 'ci:add-schedule': { '*.yml': 'allow', 'deploy.yml': 'deny' } } }), wide).decision, 'deny');
+  assert.equal(shell(withWorkflows({ rules: { 'ci:add-schedule': { '*': 'allow' } } }), wide), null);
   assert.doesNotMatch(shell(cwd, wide).reason, /\(\*/);
 });

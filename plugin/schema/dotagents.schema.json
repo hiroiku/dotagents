@@ -15,7 +15,7 @@
       "additionalProperties": false,
       "properties": {
         "git:push": {
-          "description": "共有ブランチへの push です。既定は `ask` です。対象はブランチの名前で、`*` を使えます。共有ブランチは、リモートのデフォルトブランチ、main、master と、ここに `ask` で書いた名前です。例: `{ \"develop\": \"allow\" }` は、develop への push を任せます。`{ \"staging\": \"ask\" }` は、staging を共有ブランチに追加します。ここで `ask` にしたブランチは、書き換えと削除(`git:rewrite`)も確認し、追従の merge(`git:merge-to-follow`)でも共有ブランチとして扱います。",
+          "description": "共有ブランチへの push です。既定は `ask` です。対象はブランチの名前で、`*` を使えます。共有ブランチは、リモートのデフォルトブランチ、main、master と、ここに `ask` で書いた名前です。例: `{ \"develop\": \"allow\" }` は、develop への push を任せます。`{ \"staging\": \"ask\" }` は、staging を共有ブランチに追加します。ここで `ask` にしたブランチは、書き換えと削除(`git:rewrite`)も確認し、追従の merge(`git:update-by-merge`)でも共有ブランチとして扱います。",
           "anyOf": [
             {
               "type": "string",
@@ -96,7 +96,7 @@
             }
           ]
         },
-        "git:merge-to-follow": {
+        "git:update-by-merge": {
           "type": "string",
           "enum": [
             "deny"
@@ -222,14 +222,14 @@
             }
           ]
         },
-        "github:pr-to-other-base": {
+        "github:open-pr-to-other-base": {
           "type": "string",
           "enum": [
             "deny"
           ],
           "description": "デフォルトブランチ以外を base にする PR の作成です。`deny` で、変えられません。利用者が明示して求めたときは、オーケストレーターが確認済みフラグを付けて実行し直せます。"
         },
-        "ci:schedule": {
+        "ci:add-schedule": {
           "description": "定期実行(`on` の `schedule`)で動く GitHub Actions の workflow を、エージェントが足すことです。既定は `deny` です。エージェントが `.github/workflows/` の直下の `.yml` か `.yaml` を書き換える直前に、hook が書き換えた後の中身を読みます。書き換える前には無かった `schedule` が `on` の直下にあれば、ファイルに書き込む前にブロックして、変更(push、PR)、リリース、人の操作(`workflow_dispatch`)をきっかけにするよう、エージェントに返します。シェルのコマンドでの書き込みのうち、リダイレクト、`tee`、`sed -i`、`cp`、`mv` などは、書き込む中身を読めなければブロックして、ファイルを編集するツールで書き直すよう返します。`ask` にすると、定期実行を足す書き込みを、ブロックの代わりに利用者へ確認します(中身を読めない書き込みは、`ask` でもブロックします)。`allow` にすると、止めません。対象は workflow のファイル名で、`*` を使えます。例: `{ \"nightly.yml\": \"allow\" }` は、nightly.yml でだけ定期実行を認めます。すでに定期実行で動いている workflow の書き換えは、止めません。見ないものは、すでにある定期実行、人が手で書いた変更、ほかの所から入ったコミット、git を通した書き込み(`git apply`、`git mv`、`git checkout` など)、パッチの適用(`patch`)、ダウンロード、ディレクトリーごとの写し、スクリプトの中からの書き込み、GitHub Actions 以外の定期実行(サーバーの cron、クラウドのスケジューラー、Dependabot の設定)です。古い `delegated` には書けません。",
           "anyOf": [
             {
@@ -287,7 +287,7 @@
             }
           ]
         },
-        "agent:edit-policy": {
+        "agent:edit-rules": {
           "type": "string",
           "enum": [
             "ask"

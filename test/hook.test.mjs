@@ -209,7 +209,7 @@ test('定期実行で動く workflow の追加を、ホストごとの編集の�
   // 1 つのパッチに複数のファイルがあれば、どれかで止める。
   assert.equal(patch(`*** Update File: src/a.ts\n@@\n-a\n+b\n*** Add File: .github/workflows/nightly.yml\n${nightly.trimEnd().split('\n').map((line) => `+${line}`).join('\n')}`), 'deny');
   // プロジェクトが認めていれば通す。
-  const allowed = project({ rules: { 'ci:schedule': { 'nightly.yml': 'allow' } } });
+  const allowed = project({ rules: { 'ci:add-schedule': { 'nightly.yml': 'allow' } } });
   assert.equal(decision(run('claude', 'tool', { cwd: allowed, tool_name: 'Write', tool_input: { file_path: path.join(allowed, '.github', 'workflows', 'nightly.yml'), content: nightly } })), null);
   assert.equal(decision(run('claude', 'tool', { cwd: allowed, tool_name: 'Write', tool_input: { file_path: path.join(allowed, '.github', 'workflows', 'weekly.yml'), content: nightly } })), 'deny');
 });
