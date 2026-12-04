@@ -9,9 +9,335 @@
       "type": "string",
       "description": "この schema の場所です。標準は、リポジトリーに置いた本体の schema を指す、このファイルからの相対パス `./dotagents/schema/dotagents.schema.json` です(`sync` が書きます)。置いたバージョンと schema がずれません。エディターが補完と誤りの表示を出すための指定で、ハーネスは読みません。確認の判定も変えません。"
     },
+    "rules": {
+      "type": "object",
+      "description": "決まりごとに、hook がどう当てるか(強さ)を書きます。キーは決まりの名前で、値は強さです。対象ごとに変えるときは、値を「対象: 強さ」の表にします。強さは、`deny`(hook がブロックして、理由をエージェントに返す)、`ask`(hook が利用者に確認する。ビルダーとレビュアーからの操作はブロックする)、`allow`(決まりを当てない。任せる)です。決まりごとに、書ける強さは限られます。書かない決まりは、既定の強さで動きます。決まりの名前の接頭辞は、使ったコマンドではなく、変わる先を表します(`git` は共有リポジトリーの履歴、`github` は GitHub の上の物)。対象の書き方が重なるときは、名前がそのまま一致する行を使い、無ければ、当たった行のうち厳しいほうを使います。読めない行は使わず、既定の強さで動き、オーケストレーターがその行を利用者に伝えます。対象が分からない操作(すべての tag をまとめて push する、base が分からない PR をマージする、など)には、表の中でいちばん厳しい強さを使います。`protected`、`delegated`、`allowAiAttribution` と同じことを書けます。ここに書いた決まりについては、`delegated` と `allowAiAttribution` を読みません。`protected` に書いた名前は、ここに何を書いても、共有ブランチに追加します。",
+      "additionalProperties": false,
+      "properties": {
+        "git:push": {
+          "description": "共有ブランチへの push です。既定は `ask` です。対象はブランチの名前で、`*` を使えます。共有ブランチは、リモートのデフォルトブランチ、main、master と、ここに `ask` で書いた名前です。例: `{ \"develop\": \"allow\" }` は、develop への push を任せます。`{ \"staging\": \"ask\" }` は、staging を共有ブランチに追加します。ここで `ask` にしたブランチは、書き換えと削除(`git:rewrite`)も確認し、追従の merge(`git:merge-to-follow`)でも共有ブランチとして扱います。",
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "ask",
+                "allow"
+              ],
+              "description": "対象を絞らずに、強さを書きます。"
+            },
+            {
+              "type": "object",
+              "description": "対象ごとに、強さを書きます。キーは対象で、値は強さです。",
+              "additionalProperties": {
+                "type": "string",
+                "enum": [
+                  "ask",
+                  "allow"
+                ],
+                "description": "このブランチへの push の強さです。"
+              },
+              "propertyNames": {
+                "minLength": 1
+              }
+            }
+          ]
+        },
+        "git:rewrite": {
+          "description": "共有ブランチの書き換え(force push)と削除です。`ask` で、弱められません。対象はブランチの名前で、`*` を使えます。ここに `ask` で書いた名前は、書き換えと削除だけを確認するブランチとして追加します(push は確認しません)。",
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "ask"
+              ],
+              "description": "対象を絞らずに、強さを書きます。"
+            },
+            {
+              "type": "object",
+              "description": "対象ごとに、強さを書きます。キーは対象で、値は強さです。",
+              "additionalProperties": {
+                "type": "string",
+                "enum": [
+                  "ask"
+                ],
+                "description": "このブランチの書き換えと削除の強さです。"
+              },
+              "propertyNames": {
+                "minLength": 1
+              }
+            }
+          ]
+        },
+        "git:push-tag": {
+          "description": "tag の push と削除です。既定は `ask` です。対象は tag の名前で、`*` を使えます(例: `{ \"v*\": \"allow\" }`)。",
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "ask",
+                "allow"
+              ],
+              "description": "対象を絞らずに、強さを書きます。"
+            },
+            {
+              "type": "object",
+              "description": "対象ごとに、強さを書きます。キーは対象で、値は強さです。",
+              "additionalProperties": {
+                "type": "string",
+                "enum": [
+                  "ask",
+                  "allow"
+                ],
+                "description": "この tag の push と削除の強さです。"
+              },
+              "propertyNames": {
+                "minLength": 1
+              }
+            }
+          ]
+        },
+        "git:merge-to-follow": {
+          "type": "string",
+          "enum": [
+            "deny"
+          ],
+          "description": "共有ブランチの変更に追従するための merge と、rebase なしの `git pull` です。`deny` で、変えられません。追従は rebase で行います。利用者が明示して求めたときは、オーケストレーターが確認済みフラグを付けて実行し直せます。"
+        },
+        "github:merge-pr": {
+          "description": "PR のマージです。既定は `ask` です。対象は、PR の base のブランチの名前です(例: `{ \"main\": \"allow\" }`)。",
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "ask",
+                "allow"
+              ],
+              "description": "対象を絞らずに、強さを書きます。"
+            },
+            {
+              "type": "object",
+              "description": "対象ごとに、強さを書きます。キーは対象で、値は強さです。",
+              "additionalProperties": {
+                "type": "string",
+                "enum": [
+                  "ask",
+                  "allow"
+                ],
+                "description": "このブランチを base にする PR のマージの強さです。"
+              },
+              "propertyNames": {
+                "minLength": 1
+              }
+            }
+          ]
+        },
+        "github:bypass-protection": {
+          "type": "string",
+          "enum": [
+            "ask"
+          ],
+          "description": "ブランチ保護を迂回するマージ(`gh pr merge --admin`)です。`ask` で、弱められません。"
+        },
+        "github:publish-release": {
+          "description": "リリースの作成、変更、削除です。既定は `ask` です。対象は、リリースの tag の名前です(例: `{ \"v*\": \"allow\" }`)。",
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "ask",
+                "allow"
+              ],
+              "description": "対象を絞らずに、強さを書きます。"
+            },
+            {
+              "type": "object",
+              "description": "対象ごとに、強さを書きます。キーは対象で、値は強さです。",
+              "additionalProperties": {
+                "type": "string",
+                "enum": [
+                  "ask",
+                  "allow"
+                ],
+                "description": "このリリースの作成、変更、削除の強さです。"
+              },
+              "propertyNames": {
+                "minLength": 1
+              }
+            }
+          ]
+        },
+        "github:change-settings": {
+          "description": "リポジトリーの設定の変更です。既定は `ask` です。対象は、`repo`、`secret`、`variable`、`ruleset` か、`gh api` で呼んだ経路のうち、リポジトリーの名前より後ろの部分です。",
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "ask",
+                "allow"
+              ],
+              "description": "対象を絞らずに、強さを書きます。"
+            },
+            {
+              "type": "object",
+              "description": "対象ごとに、強さを書きます。キーは対象で、値は強さです。",
+              "additionalProperties": {
+                "type": "string",
+                "enum": [
+                  "ask",
+                  "allow"
+                ],
+                "description": "この設定の変更の強さです。"
+              },
+              "propertyNames": {
+                "minLength": 1
+              }
+            }
+          ]
+        },
+        "github:run-workflow": {
+          "description": "workflow の起動、有効化、無効化です。既定は `ask` です。対象は、workflow のファイルの名前です(例: `{ \"deploy.yml\": \"allow\" }`)。",
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "ask",
+                "allow"
+              ],
+              "description": "対象を絞らずに、強さを書きます。"
+            },
+            {
+              "type": "object",
+              "description": "対象ごとに、強さを書きます。キーは対象で、値は強さです。",
+              "additionalProperties": {
+                "type": "string",
+                "enum": [
+                  "ask",
+                  "allow"
+                ],
+                "description": "この workflow の起動、有効化、無効化の強さです。"
+              },
+              "propertyNames": {
+                "minLength": 1
+              }
+            }
+          ]
+        },
+        "github:pr-to-other-base": {
+          "type": "string",
+          "enum": [
+            "deny"
+          ],
+          "description": "デフォルトブランチ以外を base にする PR の作成です。`deny` で、変えられません。利用者が明示して求めたときは、オーケストレーターが確認済みフラグを付けて実行し直せます。"
+        },
+        "agent:edit-instructions": {
+          "description": "指示ファイル(AGENTS.md、CLAUDE.md)の書き換えです。既定は `ask` です。対象は、ファイルの名前です。",
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "ask",
+                "allow"
+              ],
+              "description": "対象を絞らずに、強さを書きます。"
+            },
+            {
+              "type": "object",
+              "description": "対象ごとに、強さを書きます。キーは対象で、値は強さです。",
+              "additionalProperties": {
+                "type": "string",
+                "enum": [
+                  "ask",
+                  "allow"
+                ],
+                "description": "このファイルの書き換えの強さです。"
+              },
+              "propertyNames": {
+                "minLength": 1
+              }
+            }
+          ]
+        },
+        "agent:edit-policy": {
+          "type": "string",
+          "enum": [
+            "ask"
+          ],
+          "description": "この設定ファイルの、hook の判定を変える書き換えです。`ask` で、弱められません。"
+        },
+        "agent:credit-ai": {
+          "type": "string",
+          "enum": [
+            "deny",
+            "allow"
+          ],
+          "description": "コミットメッセージ、PR、issue、リリースに、AI の関与を示す記述(Co-Authored-By の行、Generated with の行など)を書くことです。既定は `deny` です。利用者かプロジェクトの規約が、AI の関与を書くと決めているときに、`allow` にします。"
+        },
+        "check:run-in-subagent": {
+          "description": "ビルダーとレビュアーが、`checks` の `push` と `release` に書いたコマンドを、そのまま実行することです。`deny` で、変えられません。引数を追加して絞った実行は、ブロックしません。対象は、段の名前です。",
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "deny"
+              ],
+              "description": "対象を絞らずに、強さを書きます。"
+            },
+            {
+              "type": "object",
+              "description": "対象ごとに、強さを書きます。キーは対象で、値は強さです。",
+              "properties": {
+                "push": {
+                  "type": "string",
+                  "enum": [
+                    "deny"
+                  ],
+                  "description": "push の段への強さです。"
+                },
+                "release": {
+                  "type": "string",
+                  "enum": [
+                    "deny"
+                  ],
+                  "description": "release の段への強さです。"
+                }
+              },
+              "additionalProperties": false
+            }
+          ]
+        },
+        "message:send": {
+          "description": "コネクター(MCP)を通した、他者への連絡や共有です。既定は `ask` です。対象は、MCP のサーバーの名前です(例: `{ \"claude_ai_Gmail\": \"allow\" }`)。",
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "ask",
+                "allow"
+              ],
+              "description": "対象を絞らずに、強さを書きます。"
+            },
+            {
+              "type": "object",
+              "description": "対象ごとに、強さを書きます。キーは対象で、値は強さです。",
+              "additionalProperties": {
+                "type": "string",
+                "enum": [
+                  "ask",
+                  "allow"
+                ],
+                "description": "このサーバーを通した連絡や共有の強さです。"
+              },
+              "propertyNames": {
+                "minLength": 1
+              }
+            }
+          ]
+        }
+      }
+    },
     "protected": {
       "type": "array",
-      "description": "共有ブランチとして追加する名前です。共有ブランチは、リモートのデフォルトブランチ、main、master と、ここに書いた名前です。`*` を使えます。共有ブランチへの push、書き換え、削除の前に、ハーネスが利用者に確認します。リモートのデフォルトブランチが記録されていなければ、main と master をデフォルトブランチとみなします。git が応答しなければ、すべてのブランチを共有ブランチとして扱います。デフォルトブランチ以外に、チームが共有しているブランチ(staging など)があるときに追加します。共有ブランチが GitHub で保護されていなければ、ハーネスをインストールしていない人やツールの操作は、この仕組みではブロックできません。全員に守らせる決まりは、ブランチ保護と CI に置いてください。",
+      "description": "共有ブランチとして追加する名前です。共有ブランチは、リモートのデフォルトブランチ、main、master と、ここに書いた名前です。`*` を使えます。共有ブランチへの push、書き換え、削除の前に、ハーネスが利用者に確認します。リモートのデフォルトブランチが記録されていなければ、main と master をデフォルトブランチとみなします。git が応答しなければ、すべてのブランチを共有ブランチとして扱います。デフォルトブランチ以外に、チームが共有しているブランチ(staging など)があるときに追加します。共有ブランチが GitHub で保護されていなければ、ハーネスをインストールしていない人やツールの操作は、この仕組みではブロックできません。全員に守らせる決まりは、ブランチ保護と CI に置いてください。`rules` の `git:push` に `{ \"<名前>\": \"ask\" }` と書いても、同じ動作になります。`rules` に何を書いても、ここに書いた名前は共有ブランチに追加します。",
       "items": {
         "type": "string",
         "description": "ブランチの名前です(例: staging、release/*)。"
@@ -19,7 +345,7 @@
     },
     "delegated": {
       "type": "array",
-      "description": "利用者に確認せずに進めてよい(委任する)、外部に影響する操作の種類です。共有ブランチの書き換え、ブランチ保護を迂回するマージ、この設定ファイルの書き換えは、委任できません。利用者が、その種類を委任すると言ったときに追加します。同じ種類の確認が続いているときは、委任するかを利用者に確認してください。",
+      "description": "利用者に確認せずに進めてよい(委任する)、外部に影響する操作の種類です。共有ブランチの書き換え、ブランチ保護を迂回するマージ、この設定ファイルの書き換えは、委任できません。利用者が、その種類を委任すると言ったときに追加します。同じ種類の確認が続いているときは、委任するかを利用者に確認してください。`rules` にも同じことを書けます(`push:develop` は `\"git:push\": { \"develop\": \"allow\" }`、`tag` は `\"git:push-tag\": \"allow\"`)。`rules` に同じ決まりがあるときは、その決まりについて、この項目を読みません。",
       "items": {
         "type": "string",
         "description": "`種類` か `種類:対象` で書きます。種類は push、tag、merge、release、settings、workflow、message、instructions です。例: push:develop、tag。",
@@ -51,7 +377,7 @@
     },
     "allowAiAttribution": {
       "type": "boolean",
-      "description": "コミットメッセージ、PR、issue、リリースに AI の関与を示す記述(Co-Authored-By の行、Generated with の行など)を書くコマンドを、hook は既定でブロックします。true にすると、ブロックしません。利用者かプロジェクトの規約が、コミットや PR に AI の関与を書くと決めているときに、true で追加します。"
+      "description": "コミットメッセージ、PR、issue、リリースに AI の関与を示す記述(Co-Authored-By の行、Generated with の行など)を書くコマンドを、hook は既定でブロックします。true にすると、ブロックしません。利用者かプロジェクトの規約が、コミットや PR に AI の関与を書くと決めているときに、true で追加します。`rules` の `\"agent:credit-ai\": \"allow\"` と同じです。`rules` に `agent:credit-ai` があるときは、この項目を読みません。"
     },
     "decisions": {
       "type": "array",

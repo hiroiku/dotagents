@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { CONFIRMED, decide, delegated, findings, roleOf } from '../plugin/src/guard.mjs';
+import { allowed, CONFIRMED, decide, findings, roleOf } from '../plugin/src/guard.mjs';
+import { readRules, strengthOf } from '../plugin/src/rules.mjs';
 
 // git と gh に尋ねずに判定だけを確かめるための、決まった答え。
 const tools = {
@@ -118,10 +119,18 @@ test('gh のリリースは、動詞の見分けを外しても確かめる', ()
 });
 
 test('任せた種類は、種類だけでも対象つきでも通る。線を動かす種類は任せられない', () => {
+  const delegated = (entries, finding) => allowed({ delegated: entries }, finding);
   assert.equal(delegated(['push'], { kind: 'push', target: 'main' }), true);
   assert.equal(delegated(['push:develop'], { kind: 'push', target: 'main' }), false);
   assert.equal(delegated(['release:v*'], { kind: 'release', target: 'v1' }), true);
   for (const kind of ['rewrite', 'bypass', 'policy']) assert.equal(delegated([kind], { kind, target: 'x' }), false);
+  // 対象が分からない操作(印は * と HEAD)は、これまでと同じに、印の文字列に当たる書き方だけで任せたことになる。
+  assert.equal(delegated(['tag:v*'], { kind: 'tag', target: '*' }), false);
+  assert.equal(delegated(['tag:*'], { kind: 'tag', target: '*' }), true);
+  assert.equal(delegated(['tag'], { kind: 'tag', target: '*' }), true);
+  assert.equal(delegated(['push:develop'], { kind: 'push', target: 'HEAD' }), false);
+  assert.equal(delegated(['push:HEAD'], { kind: 'push', target: 'HEAD' }), true);
+  assert.equal(delegated(['push:H*'], { kind: 'push', target: 'HEAD' }), true);
 });
 
 test('エージェントの名前を、判定で使うロールに直す', () => {
@@ -137,7 +146,10 @@ test('オーケストレーターには確かめ、その他のサブエージ�
   const orchestrator = decide({ tool: 'shell', command: 'git push origin main', cwd, role: 'orchestrator', canAsk: true }, tools);
   assert.equal(orchestrator.decision, 'ask');
   assert.match(orchestrator.reason, /共有ブランチへの push\(main\)/);
-  assert.match(orchestrator.reason, /"push:main"/);
+  assert.match(orchestrator.reason, /rules に "git:push": \{ "main": "allow" \} を書いてください。同じ決まりがすでにあれば、キーを増やさずに、その表に対象を足してください。/);
+  // 対象が分からない操作には、対象を絞らない書き方を示す。弱められない決まりには、省き方を示さない。
+  assert.match(decide({ tool: 'shell', command: 'git push --tags origin', cwd, role: 'orchestrator', canAsk: true }, tools).reason, /rules に "git:push-tag": "allow" を書いてください/);
+  assert.doesNotMatch(decide({ tool: 'shell', command: 'git push --force origin main', cwd, role: 'orchestrator', canAsk: true }, tools).reason, /確認を省く/);
   const worker = decide({ tool: 'shell', command: 'git push origin main', cwd, role: 'worker', canAsk: true }, tools);
   assert.equal(worker.decision, 'deny');
   assert.match(worker.reason, /オーケストレーターが行う/);
@@ -149,6 +161,134 @@ test('任せた操作は、どのロールでも通る', () => {
   assert.equal(decide({ tool: 'shell', command: 'gh release create v1', cwd, role: 'worker' }, tools), null);
   assert.equal(decide({ tool: 'shell', command: 'gh release create v2', cwd, role: 'worker' }, tools).decision, 'deny');
   assert.equal(decide({ tool: 'shell', command: 'git push --force origin main', cwd, role: 'orchestrator', canAsk: true }, tools).decision, 'ask');
+});
+
+// ---- rules(決まり → 対象 → 強さ)。古い protected、delegated、allowAiAttribution と同じ動作を、新しい形で書く。
+
+test('rules に任せると書いた操作は、対象を絞っても絞らなくても、どのロールでも通る', () => {
+  const cwd = project({ rules: { 'git:push': { main: 'allow' }, 'github:publish-release': { 'v*': 'allow' }, 'github:merge-pr': 'allow' } });
+  const ask = (command, role = 'orchestrator') => decide({ tool: 'shell', command, cwd, role, canAsk: true }, tools);
+  for (const role of ['orchestrator', 'builder', 'worker']) assert.equal(ask('git push origin main', role), null, role);
+  assert.equal(ask('gh release create v1'), null);
+  assert.equal(ask('gh release create beta').decision, 'ask');
+  assert.equal(ask('gh release create beta', 'worker').decision, 'deny');
+  assert.equal(ask('gh pr merge 12 --squash'), null);
+  // 書いていない決まりは、既定のまま確認する。任せた push でも、書き換えは確認する。
+  assert.equal(ask('git push origin v1.2.3').decision, 'ask');
+  assert.equal(ask('git push --force origin main').decision, 'ask');
+  // 古い delegated と同じ判定になる。
+  const old = project({ delegated: ['push:main', 'release:v*', 'merge'] });
+  for (const command of ['git push origin main', 'gh release create v1', 'gh release create beta', 'gh pr merge 12 --squash', 'git push origin v1.2.3', 'git push --force origin main']) {
+    assert.equal(decide({ tool: 'shell', command, cwd: old, role: 'orchestrator', canAsk: true }, tools)?.decision, ask(command)?.decision, command);
+  }
+});
+
+test('rules の対象の書き方が重なるときは、名前がそのまま一致する行を使い、無ければ厳しいほうを使う', () => {
+  const policy = readRules({ rules: { 'git:push': { '*': 'allow', main: 'ask', 'release/*': 'ask', 'release/hotfix-*': 'allow' } } });
+  assert.equal(strengthOf(policy, 'push', 'main'), 'ask');
+  assert.equal(strengthOf(policy, 'push', 'develop'), 'allow');
+  assert.equal(strengthOf(policy, 'push', 'release/1.2'), 'ask');
+  assert.equal(strengthOf(policy, 'push', 'release/hotfix-1'), 'ask');
+  assert.equal(strengthOf(readRules({ rules: { 'git:push': { 'release/hotfix-1': 'allow', 'release/*': 'ask' } } }), 'push', 'release/hotfix-1'), 'allow');
+  // 書いていない決まりと、書いていない対象は、既定の強さになる。
+  assert.equal(strengthOf(readRules({}), 'push', 'main'), 'ask');
+  assert.equal(strengthOf(readRules({ rules: { 'git:push': { develop: 'allow' } } }), 'push', 'main'), 'ask');
+  assert.equal(strengthOf(readRules({}), 'attribution'), 'deny');
+  assert.equal(strengthOf(readRules({}), 'follow'), 'deny');
+});
+
+// 対象が分からない操作は、表のどの行にも当たりうる。`*` の行に名前で一致して、確認にした行を素通りしないことを守る。
+test('対象が分からない操作は、rules の表の中でいちばん厳しい強さになる', () => {
+  const ask = (rules, command, given = tools) => decide({ tool: 'shell', command, cwd: project({ rules }), role: 'orchestrator', canAsk: true }, given);
+  assert.equal(ask({ 'git:push-tag': { '*': 'allow', 'v*': 'ask' } }, 'git push --tags origin').decision, 'ask');
+  assert.equal(ask({ 'git:push-tag': { '*': 'allow', 'v*': 'ask' } }, 'git push origin v1.0').decision, 'ask');
+  assert.equal(ask({ 'git:push-tag': { '*': 'allow', 'v*': 'ask' } }, 'git push origin nightly.2.0'), null);
+  assert.equal(ask({ 'git:push-tag': { '*': 'allow' } }, 'git push --tags origin'), null);
+  assert.equal(ask({ 'git:push-tag': 'allow' }, 'git push --tags origin'), null);
+  assert.equal(ask({ 'git:push-tag': { 'v*': 'allow' } }, 'git push --tags origin').decision, 'ask');
+  assert.equal(ask({ 'github:publish-release': { '*': 'allow', 'v*': 'ask' } }, 'gh release create --generate-notes').decision, 'ask');
+  // PR の base を GitHub が答えないとき。
+  const silent = { ...tools, gh: () => null };
+  assert.equal(ask({ 'github:merge-pr': { '*': 'allow', main: 'ask' } }, 'gh pr merge 1', silent).decision, 'ask');
+  assert.equal(ask({ 'github:merge-pr': { '*': 'allow' } }, 'gh pr merge 1', silent), null);
+  // 今いるブランチを git が答えないとき。
+  const mute = { git: () => null, gh: () => null };
+  assert.equal(ask({ 'git:push': { '*': 'allow', main: 'ask' } }, 'git push', mute).decision, 'ask');
+  assert.equal(ask({ 'git:push': 'allow' }, 'git push', mute), null);
+  assert.equal(strengthOf(readRules({ rules: { 'git:push': { develop: 'allow', staging: 'ask' } } }), 'push', 'HEAD'), 'ask');
+  assert.equal(strengthOf(readRules({ rules: { 'git:push': { develop: 'allow' } } }), 'push', 'HEAD'), 'ask');
+});
+
+test('rules の文字列は、対象を絞らない指定で、確認する対象を広げない', () => {
+  assert.deepEqual(kinds('git push origin work/x', { rules: { 'git:push': 'ask' } }), []);
+  assert.deepEqual(kinds('git push origin main', { rules: { 'git:push': 'ask' } }), ['push:main']);
+});
+
+test('git:push で確認にしたブランチは共有ブランチになり、書き換えも確認する。git:rewrite にだけ書いたブランチは、push を確認しない', () => {
+  const pushed = { rules: { 'git:push': { staging: 'ask', 'release/*': 'ask' } } };
+  assert.deepEqual(kinds('git push origin staging', pushed), ['push:staging']);
+  assert.deepEqual(kinds('git push origin release/1.2', pushed), ['push:release/1.2']);
+  assert.deepEqual(kinds('git push --force origin staging', pushed), ['rewrite:staging']);
+  const rewritten = { rules: { 'git:rewrite': { staging: 'ask' } } };
+  assert.deepEqual(kinds('git push origin staging', rewritten), []);
+  assert.deepEqual(kinds('git push --force origin staging', rewritten), ['rewrite:staging']);
+  assert.deepEqual(kinds('git push origin :staging', rewritten), ['rewrite:staging']);
+  assert.deepEqual(kinds('gh api -X DELETE repos/o/r/git/refs/heads/staging', rewritten), ['rewrite:staging']);
+  // 任せると書いただけのブランチは、共有ブランチにならない。
+  assert.deepEqual(kinds('git push --force origin develop', { rules: { 'git:push': { develop: 'allow' } } }), []);
+  // 古い protected と同じ判定になる。
+  for (const command of ['git push origin staging', 'git push --force origin staging', 'git push origin release/1.2', 'git push origin work/x', 'git push origin main']) {
+    assert.deepEqual(kinds(command, pushed), kinds(command, { protected: ['staging', 'release/*'] }), command);
+  }
+});
+
+test('弱められない決まりと、その決まりに書けない強さは、rules に書いても既定のまま動き、読めなかった行として残る', () => {
+  const rules = { 'git:rewrite': 'allow', 'github:bypass-protection': 'allow', 'agent:edit-policy': 'allow', 'git:push': 'deny', 'git:psuh': 'allow', 'git:merge-to-follow': 'allow', 'github:merge-pr': { main: 'tell' }, 'agent:credit-ai': { main: 'allow' } };
+  const cwd = project({ rules });
+  const ask = (command) => decide({ tool: 'shell', command, cwd, role: 'orchestrator', canAsk: true }, tools);
+  assert.equal(ask('git push --force origin main').decision, 'ask');
+  assert.equal(ask('gh pr merge 12 --admin').decision, 'ask');
+  assert.equal(ask('git push origin main').decision, 'ask');
+  assert.equal(ask('gh pr merge 12 --squash').decision, 'ask');
+  assert.equal(ask('git commit -m "a\n\nCo-Authored-By: Claude <noreply@anthropic.com>"').kind, 'attribution');
+  assert.equal(decide({ tool: 'edit', file: '.agents/dotagents.jsonc', cwd, role: 'orchestrator', canAsk: true }, tools).kind, 'policy');
+  assert.deepEqual(readRules({ rules }).ignored, ['"git:rewrite": "allow"', '"github:bypass-protection": "allow"', '"agent:edit-policy": "allow"', '"git:push": "deny"', '"git:psuh"', '"git:merge-to-follow": "allow"', '"github:merge-pr": { "main": "tell" }', '"agent:credit-ai"']);
+  // どのオブジェクトにもある名前(constructor など)は、決まりとして読まずに、読めなかった行にする。
+  assert.deepEqual(readRules({ rules: { constructor: 'allow', toString: { main: 'allow' }, hasOwnProperty: 'ask' } }).ignored, ['"constructor"', '"toString"', '"hasOwnProperty"']);
+  // rules が表でなければ、全体を読まない。
+  assert.deepEqual(readRules({ rules: ['git:push'] }).ignored, ['"rules"']);
+  assert.deepEqual(readRules({}).ignored, []);
+  assert.deepEqual(readRules({ delegated: ['push', 'rewrite', 'nothing'], protected: ['staging'], allowAiAttribution: true }).ignored, []);
+});
+
+// 同じことを 2 か所に書いたときは、確認が外れない側に倒す。
+test('rules に書いた決まりでは delegated と allowAiAttribution を読まず、ほかの決まりでは読む。protected は、いつも共有ブランチに追加する', () => {
+  const ask = (cwd, command) => decide({ tool: 'shell', command, cwd, role: 'orchestrator', canAsk: true }, tools);
+  // 表でも、文字列でも、読めない行でも、その決まりの delegated は残さない。
+  for (const value of [{ staging: 'ask' }, 'ask', 'deny', { develop: 'allow' }]) {
+    const cwd = project({ delegated: ['push', 'tag'], rules: { 'git:push': value } });
+    assert.equal(ask(cwd, 'git push origin main').decision, 'ask', JSON.stringify(value));
+    assert.equal(ask(cwd, 'git push origin v1.2.3'), null, JSON.stringify(value));
+  }
+  const kept = project({ protected: ['staging'], rules: { 'git:push': { develop: 'allow' } } });
+  assert.equal(ask(kept, 'git push origin staging').decision, 'ask');
+  assert.equal(ask(kept, 'git push --force origin staging').decision, 'ask');
+  // AI の関与を示す記述。
+  const stamp = 'git commit -m "a\n\nCo-Authored-By: Claude <noreply@anthropic.com>"';
+  assert.equal(ask(project({ rules: { 'agent:credit-ai': 'allow' } }), stamp), null);
+  assert.equal(ask(project({ rules: { 'agent:credit-ai': 'deny' } }), stamp).kind, 'attribution');
+  assert.equal(ask(project({ allowAiAttribution: true, rules: { 'agent:credit-ai': 'deny' } }), stamp).kind, 'attribution');
+  assert.equal(ask(project({ allowAiAttribution: false, rules: { 'agent:credit-ai': 'allow' } }), stamp), null);
+});
+
+test('rules の書き換えも、線が動くので確かめる', () => {
+  const cwd = project({ rules: { 'git:push': { develop: 'allow' } }, decisions: ['a'] });
+  const file = '.agents/dotagents.jsonc';
+  const edit = (after) => decide({ tool: 'edit', file, after: JSON.stringify(after), cwd, role: 'orchestrator', canAsk: true }, tools);
+  assert.equal(edit({ rules: { 'git:push': { develop: 'allow' } }, decisions: ['a', 'b'] }), null);
+  assert.equal(edit({ rules: { 'git:push': 'allow' }, decisions: ['a'] }).kind, 'policy');
+  assert.equal(edit({ rules: { 'git:push': { develop: 'allow' }, 'agent:credit-ai': 'allow' }, decisions: ['a'] }).kind, 'policy');
+  assert.equal(edit({ decisions: ['a'] }).kind, 'policy');
 });
 
 test('確かめる手段の無いホストでは止め、確認済みフラグを付けた実行し直しを通す', () => {
@@ -203,7 +343,7 @@ test('デフォルトブランチが develop でも、main と master への pus
   assert.deepEqual(found('git push --force origin master'), ['rewrite:master']);
   assert.deepEqual(found('git push origin work/x'), []);
   // 任せると決めたプロジェクトでは、確かめない。
-  assert.equal(delegated(['push:master'], { kind: 'push', target: 'master' }), true);
+  assert.equal(allowed({ delegated: ['push:master'] }, { kind: 'push', target: 'master' }), true);
 });
 
 test('時間や数の上限では止めない', () => {

@@ -10,6 +10,7 @@ import path from 'node:path';
 import { coreText } from './core.mjs';
 import { CHECK_STAGES, list, readDeclaration } from './declaration.mjs';
 import { roles } from './roles.mjs';
+import { allowedOperations, readRules } from './rules.mjs';
 import { PLUGIN_ROOT } from './root.mjs';
 import { nameSkills, namingFor } from './skills.mjs';
 
@@ -70,6 +71,10 @@ const HEAVY = { push: ['push 時', 'バッチを push する前'], release: ['�
 // チェックの要らないプロジェクトは、`"checks": {}` と書けば、この文は出ない。
 const CHECKS_NOTICE = '`.agents/dotagents.jsonc` に `checks` が無いので、チェックのコマンドがエージェントに伝わらず、ビルダーとレビュアーに push 時とリリース前のチェックを実行させない hook も働かない。プロジェクトにある既存のコマンドから選んで `checks` に書くことを、利用者に提案する(チェックが要らないプロジェクトは、`"checks": {}` と書けば、この文は出ない)。';
 
+// `rules` の読めない行は、既定の動作(確認かブロック)のままにする。黙って既定に戻すと、利用者は書いたとおりに動いていると
+// 思い続けるので、利用者と話すオーケストレーターにだけ伝える。
+const IGNORED_NOTICE = '`.agents/dotagents.jsonc` の `rules` に、決まりの名前か、その決まりに書ける強さとして読めない行がある。その行は使わず、既定の動作にしている。次の行を利用者に伝える。';
+
 function projectFacts({ role, value, error, declared }) {
   const parts = [];
   if (role === 'orchestrator' && error) parts.push(`dotagents.jsonc を読めなかったので、無いものとして動いている。次のエラーを利用者に伝える。\n\nエラー: ${error}`);
@@ -89,8 +94,10 @@ function projectFacts({ role, value, error, declared }) {
     parts.push(`## チェックのコマンド\n\n${CHECKS_NOTICE}`);
   }
   if (role === 'orchestrator') {
-    const delegated = list(value.delegated);
-    if (delegated.length) parts.push(`## 委任された操作\n\n次の種類は、利用者に確認せずに進める: ${delegated.join('、')}`);
+    const rules = readRules(value);
+    const allowed = allowedOperations(rules);
+    if (allowed.length) parts.push(`## 委任された操作\n\n次の操作は、利用者に確認せずに進める: ${allowed.join('、')}`);
+    if (rules.ignored.length) parts.push(`## 読めなかった決まり\n\n${IGNORED_NOTICE}\n\n${rules.ignored.map((line) => `- \`${line}\``).join('\n')}`);
   }
   return parts.length ? [`# ${SETTINGS_TITLE}`, ...parts].join('\n\n') : '';
 }

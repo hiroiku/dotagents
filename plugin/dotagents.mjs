@@ -50,7 +50,7 @@ export function attribution(command, cwd = process.cwd()) {
 
 const CORE = {
   "architecture": "### ARCHITECTURE.md\n\nプロジェクトの技術の選定と構成(部品の境界、依存の向き、配置、不変条件、外部サービスとインフラ)は、理由と見直す条件と一緒に、ルートの `ARCHITECTURE.md` にある。あれば実装前に読み、技術の選定や構成を変えたら同じコミットで更新する。書き方は `dotagents:architecture` のスキルにある。",
-  "branches": "### ブランチとマージ\n\n開発はデフォルトブランチ 1 本にマージする。リリースは、デフォルトブランチのコミットに tag を付けて行う。リリースごとのブランチは作らない。リリース済みのバージョンの修正もデフォルトブランチにマージし、次のリリースに含める。共有ブランチは、デフォルトブランチ、main、master と `.agents/dotagents.jsonc` の `protected` に書いた名前で、push には確認が要る。\n\n- 作業ブランチはデフォルトブランチから切り、マージ前に最新のデフォルトブランチへ rebase する。issue ごとのコミットを残してマージし、squash するときは、終えた issue すべての `Closes #番号` を本文に書く。\n- マージして push したら、作業ブランチを消す。worktree を使ったときは、worktree も消す。その前に、作業ブランチの最後のコミットがマージ先に入り、マージ先が push 済みであることを調べる。squash でマージしたブランチは `git branch --merged` では見分けられない。",
+  "branches": "### ブランチとマージ\n\n開発はデフォルトブランチ 1 本にマージする。リリースは、デフォルトブランチのコミットに tag を付けて行う。リリースごとのブランチは作らない。リリース済みのバージョンの修正もデフォルトブランチにマージし、次のリリースに含める。共有ブランチは、デフォルトブランチ、main、master と、`.agents/dotagents.jsonc` の `rules` の `git:push` で確認にした名前(か、`protected` に書いた名前)で、push には確認が要る。\n\n- 作業ブランチはデフォルトブランチから切り、マージ前に最新のデフォルトブランチへ rebase する。issue ごとのコミットを残してマージし、squash するときは、終えた issue すべての `Closes #番号` を本文に書く。\n- マージして push したら、作業ブランチを消す。worktree を使ったときは、worktree も消す。その前に、作業ブランチの最後のコミットがマージ先に入り、マージ先が push 済みであることを調べる。squash でマージしたブランチは `git branch --merged` では見分けられない。",
   "commits": "### コミット\n\n- issue ごとにコミットする。主題には、使う人や業務にとって何が変わったかを書く。プロジェクトにコミットメッセージの規約(Conventional Commits など)があれば、それに従う。issue を終えるコミットの本文に `Closes #番号` を書く。",
   "decisions": "過去の決定と、issue に書かれた修正方針は、文面ではなく意図に従う。構成が変わって合わなくなっていれば、意図に沿って改め、報告に書く。意図そのものを変えるときは、利用者に伝えてから進める。",
   "design": "### 判断基準\n\n構成は、既存の構成に近いかや、広く使われているかではなく、次の性質で選ぶ。\n\n- 安全性: 権限の無い操作と、あってはならない状態を、入力によって起こせないようにする。認可は入口の 1 か所で行い、あってはならない状態は型で表現できないようにする。\n- 安定性: 実行順、同時実行、途中の失敗、同じ操作の再実行で結果が変わらないようにする。障害は検知でき、手作業なしで復旧できるようにする。\n- メンテナンス性: 1 つの事実は 1 か所にだけ持ち、一覧も含めて、ほかはそこから導出する。変更の少ない中核を、変更の多い詳細に依存させない。一覧や規則を宣言するときは、実態と照合する検査と組にする。\n- パフォーマンス: 必要な処理量を超える計算、メモリー、待ち時間を生む構造にしない。件数に比例する往復を作らず、並列にできる待ちを直列にしない。\n- スケーラビリティ: コード、データ、利用者のどれが増えても、上の 4 つを保てるようにする。\n\n1. 案を考える前に、あってはならない状態、同時に起こりうること、正とするデータ(source of truth)の持ち場所、何がどれだけ増えるかを書き出す。\n2. 案には、既存の構成の延長のほかに、構造上その問題が起きなくなる案を含める。知らない領域では、設計の質で評価されている製品の解き方、使える部品、ほかの構成の失敗例を外部の資料で調べる。\n3. 5 つを同時に満たす構成を探す。状態と部品が少ない構成ほど満たしやすい。両立しないときに限り、上に書いた性質を優先する。実装コストは比較の基準に含めず、選んだあとで伝える。\n4. 症状を隠す案(キャッシュ、チェックの追加、例外の分岐)は、原因をなくす案が成り立たないと示せたときだけ選ぶ。\n5. 選んだ理由、譲ったもの、見直す条件を、issue か設計の文書に残す。この基準は長く使うコードに適用し、捨てる前提の試作には適用しない。",
@@ -207,6 +207,9 @@ export function parseJsonc(text) {
 // プロジェクトの `.agents/dotagents.jsonc`。プロジェクトが自分で書き、仕組み(hook)が読む。どの項目も省ける。
 // コメント(`//`、`/* */`)と末尾のカンマを書ける(jsonc.mjs)。古い名前の `dotagents.json` は読まない。
 //
+//   rules      決まりごとに、hook がどう当てるか。決まり → 対象 → 強さ(deny、ask、allow)の順に書く。決まりの名前と、
+//              決まりごとに書ける強さは、rules.mjs が持つ。下の protected、delegated、allowAiAttribution と同じことを書ける。
+//              同じ決まりが両方にあれば、rules を採る。
 //   protected  共有ブランチとして扱う名前。リモートのデフォルトブランチと main、master は、書かなくても含まれる。
 //              `*` が使える。
 //   delegated  確かめずに進めてよいと、プロジェクトが任せた種類。`種類` か `種類:対象`。
@@ -228,9 +231,9 @@ export function parseJsonc(text) {
 
 export const DECLARATION = path.join('.agents', 'dotagents.jsonc');
 // 読む項目。schema/dotagents.schema.json の項目と一致することを、テストが守る。`$schema` はエディターのための指定で、読まない。
-export const KEYS = ['$schema', 'protected', 'delegated', 'checks', 'allowAiAttribution', 'decisions'];
+export const KEYS = ['$schema', 'rules', 'protected', 'delegated', 'checks', 'allowAiAttribution', 'decisions'];
 export const CHECK_STAGES = ['edit', 'commit', 'push', 'release'];
-const POLICY_KEYS = ['protected', 'delegated', 'checks', 'allowAiAttribution'];
+const POLICY_KEYS = ['rules', 'protected', 'delegated', 'checks', 'allowAiAttribution'];
 
 // コメントと末尾のカンマを許す。読めなければ、行と列を添えて投げる。
 export function parseDeclaration(text) {
@@ -402,6 +405,161 @@ export function antigravityAgent(role, naming, prefix = 'dotagents') {
   return { file: `${name}.md`, content: `---\n${front.join('\n')}\n---\n\n${nameSkills(role.body, naming)}\n` };
 }
 
+// ======================================================================== src/rules.mjs
+
+// `.agents/dotagents.jsonc` の `rules`。決まりごとに、hook がどう当てるか(強さ)を書く。
+//
+//   "rules": {
+//     "git:push": { "develop": "allow" },   決まり → 対象 → 強さ
+//     "github:merge-pr": "allow"            文字列だけなら、対象を絞らない
+//   }
+//
+// 決まりの名前は「接頭辞:しようとしたこと」にする。接頭辞は、使ったコマンドではなく、変わる先を表す(git は共有リポジトリーの
+// 履歴、github は GitHub の上の物)。共有ブランチの削除と tag の作成は、git と gh api の両方から見分けるので、コマンドの
+// 名前を接頭辞にすると、見張っている範囲とずれる。
+//
+// 強さは、末端の値に書く。1 つの対象に、強さを 2 つ書けないようにするためである。
+//   deny   hook がブロックして、理由をモデルへ返す
+//   ask    hook が利用者に確認する
+//   allow  決まりを当てない(任せる)
+// 決まりごとに書ける強さは、下の RULES に限る。先頭が既定である。いまある動作だけを書けるようにしていて、線そのものを
+// 動かすか、保護を外す決まり(共有ブランチの書き換え、ブランチ保護の迂回、この設定ファイルの書き換え)は、弱められない。
+//
+// 古い 3 つの項目(protected、delegated、allowAiAttribution)も読む。`rules` に同じ決まりがあれば、その決まりについては、
+// delegated と allowAiAttribution を読まない(読めない行だったときも読まず、既定の強さにする)。protected に書いた名前は、
+// `rules` があっても、共有ブランチに追加する。どちらも、両方に書いたときに、確認が外れない側に倒すためである。
+
+
+// kind は、判定の結果に入れる種類の名前。targets は、対象ごとの表を書けるか(配列なら、書ける対象の名前)。
+export const RULES = {
+  'git:push': { kind: 'push', label: '共有ブランチへの push', strengths: ['ask', 'allow'], targets: true },
+  'git:rewrite': { kind: 'rewrite', label: '共有ブランチの書き換えか削除', strengths: ['ask'], targets: true },
+  'git:push-tag': { kind: 'tag', label: 'tag の push', strengths: ['ask', 'allow'], targets: true },
+  'git:merge-to-follow': { kind: 'follow', label: '追従のための merge', strengths: ['deny'], targets: false },
+  'github:merge-pr': { kind: 'merge', label: 'PR のマージ', strengths: ['ask', 'allow'], targets: true },
+  'github:bypass-protection': { kind: 'bypass', label: 'ブランチ保護を迂回するマージ', strengths: ['ask'], targets: false },
+  'github:publish-release': { kind: 'release', label: 'リリースの公開や変更', strengths: ['ask', 'allow'], targets: true },
+  'github:change-settings': { kind: 'settings', label: 'リポジトリー設定の変更', strengths: ['ask', 'allow'], targets: true },
+  'github:run-workflow': { kind: 'workflow', label: 'workflow の起動', strengths: ['ask', 'allow'], targets: true },
+  'github:pr-to-other-base': { kind: 'base', label: 'デフォルトブランチ以外を base にする PR', strengths: ['deny'], targets: false },
+  'agent:edit-instructions': { kind: 'instructions', label: '指示ファイル(AGENTS.md、CLAUDE.md)の書き換え', strengths: ['ask', 'allow'], targets: true },
+  'agent:edit-policy': { kind: 'policy', label: '確認ルール(dotagents.jsonc)の書き換え', strengths: ['ask'], targets: false },
+  'agent:credit-ai': { kind: 'attribution', label: 'AI の関与を示す記述', strengths: ['deny', 'allow'], targets: false },
+  'check:run-in-subagent': { kind: 'pace', label: 'ビルダーとレビュアーによる push 時とリリース前のチェックの実行', strengths: ['deny'], targets: ['push', 'release'] },
+  'message:send': { kind: 'message', label: '他者への連絡や共有', strengths: ['ask', 'allow'], targets: true },
+};
+
+// 厳しい順。対象の書き方(glob)が重なったときは、厳しいほうを採る。
+const STRENGTHS = ['deny', 'ask', 'allow'];
+const strictest = (values) => STRENGTHS.find((strength) => values.includes(strength));
+// 対象が分からないか、すべてを指す操作に、guard が付ける印。tag をまとめて push するとき、PR の base や今いるブランチが
+// 分からないときに付く。
+const UNKNOWN = new Set(['*', 'HEAD']);
+// どの対象にも当たる書き方。
+const catchAll = (pattern) => /^\*+$/.test(pattern);
+const NAME_OF = Object.fromEntries(Object.entries(RULES).map(([name, rule]) => [rule.kind, name]));
+
+export const labelOf = (kind) => RULES[NAME_OF[kind]]?.label ?? kind;
+export const canAllow = (kind) => RULES[NAME_OF[kind]]?.strengths.includes('allow') === true;
+// 利用者への確認を、任せて省ける種類。古い `delegated` に書けるのは、この種類だけである。
+export const DELEGABLE = Object.values(RULES).filter((rule) => rule.strengths.includes('ask') && rule.strengths.includes('allow')).map((rule) => rule.kind);
+
+export const glob = (pattern) => new RegExp(`^${pattern.split('*').map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`);
+
+const isTable = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+const written = (name, pattern, strength) => (pattern === undefined ? `"${name}": ${JSON.stringify(strength)}` : `"${name}": { "${pattern}": ${JSON.stringify(strength)} }`);
+
+// 設定ファイルの中身を、種類ごとの { all, table } に直す。all は対象を絞らない強さ、table は対象の書き方ごとの強さである。
+// 読めない行(知らない決まり、その決まりに書けない強さ)は、既定の動作のままにして、ignored に入れる。既定は確認かブロックなので、
+// 読めない行で、確認が外れることはない。
+const cache = new WeakMap();
+export function readRules(declaration) {
+  const source = isTable(declaration) ? declaration : {};
+  if (cache.has(source)) return cache.get(source);
+  const rules = {};
+  const ignored = [];
+  const slot = (kind) => (rules[kind] ??= { all: null, table: new Map() });
+  for (const entry of list(source.delegated)) {
+    const at = entry.indexOf(':');
+    const kind = at < 0 ? entry : entry.slice(0, at);
+    if (!DELEGABLE.includes(kind)) continue;
+    if (at < 0) slot(kind).all = 'allow';
+    else slot(kind).table.set(entry.slice(at + 1), 'allow');
+  }
+  if (source.allowAiAttribution === true) slot('attribution').all = 'allow';
+  if (source.rules !== undefined && !isTable(source.rules)) ignored.push('"rules"');
+  for (const [name, value] of Object.entries(isTable(source.rules) ? source.rules : {})) {
+    // 設定ファイルのキーは、利用者が書いた文字列である。constructor のような、どのオブジェクトにもある名前を決まりとして読まない。
+    const rule = Object.hasOwn(RULES, name) ? RULES[name] : null;
+    if (!rule) {
+      ignored.push(`"${name}"`);
+      continue;
+    }
+    // `rules` に書いた決まりは、古い項目から読んだ指定を残さない。読めない行でも残さず、既定の強さ(確認かブロック)にする。
+    rules[rule.kind] = { all: null, table: new Map() };
+    if (typeof value === 'string') {
+      if (rule.strengths.includes(value)) rules[rule.kind].all = value;
+      else ignored.push(written(name, undefined, value));
+      continue;
+    }
+    if (!isTable(value) || !rule.targets) {
+      ignored.push(`"${name}"`);
+      continue;
+    }
+    for (const [pattern, strength] of Object.entries(value)) {
+      const known = Array.isArray(rule.targets) ? rule.targets.includes(pattern) : pattern !== '';
+      if (known && rule.strengths.includes(strength)) slot(rule.kind).table.set(pattern, strength);
+      else ignored.push(written(name, pattern, strength));
+    }
+  }
+  const result = { rules, protected: list(source.protected), ignored };
+  cache.set(source, result);
+  return result;
+}
+
+// ある種類の、ある対象への強さ。名前がそのまま一致する行、glob で当たる行のうち厳しいもの、対象を絞らない指定、既定の順に読む。
+// 対象が分からない操作は、表のどの行にも当たりうるので、印の文字列で読んだ強さと、表のすべての行のうち、いちばん厳しい強さに
+// する。こうしないと、`{ "*": "allow", "v*": "ask" }` と書いたプロジェクトで、すべての tag をまとめて push する操作が、
+// `*` の行に名前で一致して通ってしまう。古い delegated から読んだ表には allow の行しか無いので、古い項目だけの設定では、
+// 印の文字列で読んだ強さ(これまでの判定)と変わらない。
+export function strengthOf(policy, kind, target) {
+  const entry = policy.rules[kind];
+  const fallback = entry?.all ?? RULES[NAME_OF[kind]]?.strengths[0];
+  if (!entry?.table.size) return fallback;
+  const name = typeof target === 'string' ? target : '';
+  const hits = [...entry.table].filter(([pattern]) => glob(pattern).test(name)).map(([, strength]) => strength);
+  const matched = entry.table.has(name) ? entry.table.get(name) : hits.length ? strictest(hits) : fallback;
+  return typeof target === 'string' && !UNKNOWN.has(target) ? matched : strictest([matched, ...entry.table.values()]);
+}
+
+// 共有ブランチとして追加する名前。古い `protected` と、`git:push` か `git:rewrite` の表で確認にした名前である。
+// 書き換えは push の一種なので、push を確認にしたブランチは、書き換えと削除も確認する。逆は成り立たないので、
+// push の判定(kind が 'push')には、`git:rewrite` にだけ書いた名前を入れない。
+export function sharedBranches(policy, kind) {
+  const asked = (key) => [...(policy.rules[key]?.table ?? [])].filter(([, strength]) => strength === 'ask').map(([pattern]) => pattern);
+  return [...policy.protected, ...asked('push'), ...(kind === 'push' ? [] : asked('rewrite'))];
+}
+
+// 任せた操作を、読める形で並べる。オーケストレーターのコンテキストに入れる。
+export function allowedOperations(policy) {
+  const out = [];
+  for (const rule of Object.values(RULES)) {
+    if (!DELEGABLE.includes(rule.kind)) continue;
+    const entry = policy.rules[rule.kind];
+    if (!entry) continue;
+    const of = (strength) => [...entry.table].filter(([, value]) => value === strength).map(([pattern]) => pattern);
+    const allows = of('allow');
+    const asks = of('ask');
+    // 任せた範囲に、確認する対象が含まれうるとき(任せた書き方に `*` があるとき)は、除く対象も並べる。
+    if (entry.all === 'allow' || allows.some(catchAll)) out.push(asks.length ? `${rule.label}(${asks.join('、')} を除く)` : rule.label);
+    else if (allows.length) out.push(`${rule.label}(${allows.join('、')}${asks.length && allows.some((pattern) => pattern.includes('*')) ? `。${asks.join('、')} を除く` : ''})`);
+  }
+  return out;
+}
+
+// `rules` に書くと確認を省ける書き方。hook の確認の文に入れる。対象が分からない操作には、対象を絞らない書き方を示す。
+export const allowEntry = (kind, target) => written(NAME_OF[kind], target && !UNKNOWN.has(target) ? target : undefined, 'allow');
+
 // ======================================================================== src/context.mjs
 
 // ロールごとに、常にコンテキストに読み込ませる文を組み立てる。どのホストの受け口も、同じこの関数を呼ぶ。
@@ -469,6 +627,10 @@ const HEAVY = { push: ['push 時', 'バッチを push する前'], release: ['�
 // チェックの要らないプロジェクトは、`"checks": {}` と書けば、この文は出ない。
 const CHECKS_NOTICE = '`.agents/dotagents.jsonc` に `checks` が無いので、チェックのコマンドがエージェントに伝わらず、ビルダーとレビュアーに push 時とリリース前のチェックを実行させない hook も働かない。プロジェクトにある既存のコマンドから選んで `checks` に書くことを、利用者に提案する(チェックが要らないプロジェクトは、`"checks": {}` と書けば、この文は出ない)。';
 
+// `rules` の読めない行は、既定の動作(確認かブロック)のままにする。黙って既定に戻すと、利用者は書いたとおりに動いていると
+// 思い続けるので、利用者と話すオーケストレーターにだけ伝える。
+const IGNORED_NOTICE = '`.agents/dotagents.jsonc` の `rules` に、決まりの名前か、その決まりに書ける強さとして読めない行がある。その行は使わず、既定の動作にしている。次の行を利用者に伝える。';
+
 function projectFacts({ role, value, error, declared }) {
   const parts = [];
   if (role === 'orchestrator' && error) parts.push(`dotagents.jsonc を読めなかったので、無いものとして動いている。次のエラーを利用者に伝える。\n\nエラー: ${error}`);
@@ -488,8 +650,10 @@ function projectFacts({ role, value, error, declared }) {
     parts.push(`## チェックのコマンド\n\n${CHECKS_NOTICE}`);
   }
   if (role === 'orchestrator') {
-    const delegated = list(value.delegated);
-    if (delegated.length) parts.push(`## 委任された操作\n\n次の種類は、利用者に確認せずに進める: ${delegated.join('、')}`);
+    const rules = readRules(value);
+    const allowed = allowedOperations(rules);
+    if (allowed.length) parts.push(`## 委任された操作\n\n次の操作は、利用者に確認せずに進める: ${allowed.join('、')}`);
+    if (rules.ignored.length) parts.push(`## 読めなかった決まり\n\n${IGNORED_NOTICE}\n\n${rules.ignored.map((line) => `- \`${line}\``).join('\n')}`);
   }
   return parts.length ? [`# ${SETTINGS_TITLE}`, ...parts].join('\n\n') : '';
 }
@@ -755,8 +919,9 @@ export function simpleCommands(text, cwd = process.cwd(), depth = 0) {
 //   { decision: 'deny', … }      止めて、理由をモデルへ返す
 //   { decision: 'ask', … }       利用者に確かめる(確かめる手段のあるホストでだけ返す)
 //
-// 確かめるのは、外部に影響する操作と、確認ルールそのものを動かす操作だけにする。プロジェクトが `dotagents.jsonc` で
-// 任せた種類は通す。読めない形は通す。判定の誤りで、作業そのものを止めないためである。
+// 確かめるのは、外部に影響する操作と、確認ルールそのものを動かす操作だけにする。プロジェクトが `dotagents.jsonc` の
+// `rules`(と、古い `delegated`)で任せた操作は通す。読めない形は通す。判定の誤りで、作業そのものを止めないためである。
+// 決まりの名前と、決まりごとに書ける強さは、rules.mjs が持つ。
 // これは誤りを防ぐ仕掛けで、隔離ではない。スクリプトの中に隠した操作までは読まない。
 
 
@@ -767,24 +932,7 @@ const WRITERS = new Set(['sed', 'tee', 'cp', 'mv', 'rm', 'ln', 'truncate', 'dd',
 // 人へ届くコネクターの操作。
 const MESSAGE = /(?:^|[_-])(?:send|reply|forward|share|post|publish|invite|respond)(?:[_-]|$)/;
 
-export const KIND_LABELS = {
-  push: '共有ブランチへの push',
-  rewrite: '共有ブランチの書き換えか削除',
-  tag: 'tag の push',
-  merge: 'PR のマージ',
-  bypass: 'ブランチ保護を迂回するマージ',
-  release: 'リリースの公開や変更',
-  settings: 'リポジトリー設定の変更',
-  workflow: 'workflow の起動',
-  message: '他者への連絡や共有',
-  instructions: '指示ファイル(AGENTS.md、CLAUDE.md)の書き換え',
-  policy: '確認ルール(dotagents.jsonc)の書き換え',
-};
 const PACED = new Set(['builder', 'reviewer']);
-// 任せられない種類。線そのものを動かすか、保護を外す操作である。
-const NEVER_DELEGATED = new Set(['rewrite', 'bypass', 'policy']);
-// 任せられる種類。schema の `delegated` の列挙と一致することを、テストが守る。
-export const DELEGABLE = Object.keys(KIND_LABELS).filter((kind) => !NEVER_DELEGATED.has(kind));
 
 // 1 回の判定で、手元の git に尋ねてよい時間と、GitHub に尋ねてよい時間。片方の遅さがもう片方の答えを変えないよう、
 // 別々に持つ。合わせても hook の上限(10 秒)より十分短くする。上限を過ぎると、ホストは hook を失敗として扱い、
@@ -810,19 +958,12 @@ export const command = (file, ms) => {
 // 手元の git と、GitHub に尋ねる gh。
 export const runners = ({ local = LOCAL_MS, github = GITHUB_MS } = {}) => ({ git: command('git', local), gh: command('gh', github) });
 
-const glob = (pattern) => new RegExp(`^${pattern.split('*').map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`);
 const matches = (patterns, name) => patterns.some((pattern) => glob(pattern).test(name));
 const first = (words) => words.find((word) => !word.startsWith('-'));
 
-export function delegated(entries, finding) {
-  if (NEVER_DELEGATED.has(finding.kind)) return false;
-  return list(entries).some((entry) => {
-    const at = entry.indexOf(':');
-    const kind = at < 0 ? entry : entry.slice(0, at);
-    if (kind !== finding.kind) return false;
-    return at < 0 || glob(entry.slice(at + 1)).test(finding.target ?? '');
-  });
-}
+// プロジェクトが任せた操作か。弱められない決まり(書き換え、保護の迂回、設定ファイルの書き換え)は、rules.mjs が allow を
+// 受け付けないので、ここでは任せたことにならない。
+export const allowed = (declaration, finding) => strengthOf(readRules(declaration), finding.kind, finding.target) === 'allow';
 
 // ---------------------------------------------------------------- git と gh
 
@@ -830,7 +971,8 @@ export function delegated(entries, finding) {
 // 本番のブランチがこの名前で残っていることが多く、`dotagents.jsonc` を書くまで、そこへの push が確かめなしで通っていた。
 const CONVENTIONAL = ['main', 'master'];
 
-// 共有ブランチ。リモートのデフォルトブランチ、main と master、`dotagents.jsonc` の protected を合わせる。
+// 共有ブランチ。リモートのデフォルトブランチ、main と master に、`dotagents.jsonc` で追加した名前(rules.mjs の sharedBranches)を
+// 合わせる。guarded は書き換えと追従の判定に、pushed は push の判定に使う。`git:rewrite` にだけ書いた名前は、pushed に入らない。
 // ask は、git にそのリポジトリーについて尋ねる関数である。
 // リモートの既定が記録されていなければ、main と master を既定とみなす。git が答えなければ、どのブランチも既定かも
 // しれないので、すべてを共有ブランチとして扱う(外部に影響する側に倒す)。
@@ -838,7 +980,9 @@ function guardedBranches(ask, remote, declaration) {
   const head = ask('symbolic-ref', '-q', '--short', `refs/remotes/${remote}/HEAD`);
   const unknown = !head && ask('for-each-ref', '--format=%(refname)', `refs/remotes/${remote}/HEAD`) === null;
   const defaults = head ? [head.slice(remote.length + 1)] : CONVENTIONAL;
-  return { defaults, guarded: [...new Set([...(unknown ? ['*'] : []), ...defaults, ...CONVENTIONAL, ...list(declaration.protected)])] };
+  const base = [...(unknown ? ['*'] : []), ...defaults, ...CONVENTIONAL];
+  const rules = readRules(declaration);
+  return { defaults, guarded: [...new Set([...base, ...sharedBranches(rules)])], pushed: [...new Set([...base, ...sharedBranches(rules, 'push')])] };
 }
 
 // git の前に付く大域の指定のうち、次の語を値に取るもの。
@@ -892,16 +1036,17 @@ function parsePush(words, cwd, declaration, git) {
   if (isLocalRemote(ask, remote)) return none;
   const force = flags.has('--force') || flags.has('-f') || flags.has('--force-with-lease') || flags.has('--force-if-includes');
   const remove = flags.has('--delete') || flags.has('-d');
-  const { defaults, guarded } = guardedBranches(ask, remote, declaration);
+  const { defaults, guarded, pushed } = guardedBranches(ask, remote, declaration);
   const current = () => ask('symbolic-ref', '-q', '--short', 'HEAD');
   const found = [];
   // 行き先が今いるブランチで、それが分からないとき(git が答えないとき)は、共有ブランチかもしれないものとして扱う。
   const branch = (name, rewrites, removes = false) => {
+    const kind = rewrites || removes ? 'rewrite' : 'push';
     if (!name) {
-      found.push({ kind: rewrites || removes ? 'rewrite' : 'push', target: 'HEAD' });
+      found.push({ kind, target: 'HEAD' });
       return;
     }
-    if (matches(guarded, name)) found.push({ kind: rewrites || removes ? 'rewrite' : 'push', target: name });
+    if (matches(kind === 'rewrite' ? guarded : pushed, name)) found.push({ kind, target: name });
   };
   if (flags.has('--all') || flags.has('--mirror') || flags.has('--branches')) {
     for (const name of defaults) if (matches(guarded, name)) found.push({ kind: force || flags.has('--mirror') ? 'rewrite' : 'push', target: name });
@@ -1037,11 +1182,6 @@ function editFinding(request) {
 //
 // 外部に影響する操作の確かめとは別に、外すと費用が大きく、見分けが確かな手順だけを止めて、理由を返す。任せることはできない。
 // 追従の merge と PR の base は、利用者が明示して求めたときに、オーケストレーターが確認済みフラグを付けて実行し直せる。
-
-export const PROCEDURE_LABELS = {
-  follow: '追従のための merge',
-  base: 'デフォルトブランチ以外を base にする PR',
-};
 
 // merge と pull で、値を 1 つ取る指定。
 const GIT_VALUED = new Set(['-m', '-s', '-X', '-F', '--file', '--strategy', '--strategy-option', '--into-name', '--cleanup', '--depth', '--deepen', '--shallow-since', '--shallow-exclude', '-j', '--jobs', '--upload-pack', '-o', '--server-option', '--negotiation-tip']);
@@ -1222,8 +1362,7 @@ export function findings(request, declaration, tools) {
   return found;
 }
 
-const describe = (finding) => `${KIND_LABELS[finding.kind]}${finding.target && finding.target !== '*' ? `(${finding.target})` : ''}`;
-const entryOf = (finding) => `"${finding.kind}${finding.target && finding.target !== '*' ? `:${finding.target}` : ''}"`;
+const describe = (finding) => `${labelOf(finding.kind)}${finding.target && finding.target !== '*' ? `(${finding.target})` : ''}`;
 
 // ビルダーとレビュアーが実行しないチェック。push 時とリリース前のチェックは、バッチを push する前とリリースの前に、メインのセッションで 1 回だけ実行する。
 // 時間では切らない。止めるのは、プロジェクトがその段階に置いたコマンドそのものだけで、引数を足して絞った実行は通す。
@@ -1288,15 +1427,16 @@ export function decide(request, given) {
   const tools = remembered(given ?? runners());
   const { value: declaration } = readDeclaration(request.cwd);
   if (request.tool === 'shell') {
-    // AI の関与を示す記述は、既定でブロックする。プロジェクトが `"allowAiAttribution": true` と書いたときだけ通す。
-    const stamp = declaration.allowAiAttribution !== true ? attribution(request.command, request.cwd) : null;
+    // AI の関与を示す記述は、既定でブロックする。プロジェクトが `rules` の `"agent:credit-ai": "allow"`(か、古い
+    // `"allowAiAttribution": true`)を書いたときだけ通す。
+    const stamp = strengthOf(readRules(declaration), 'attribution') !== 'allow' ? attribution(request.command, request.cwd) : null;
     if (stamp) return { decision: 'deny', kind: 'attribution', reason: stamp };
     const slow = pace(request, declaration);
     if (slow) return { decision: 'deny', kind: 'pace', reason: slow };
     const stop = procedure(request, declaration, tools);
     if (stop) return { decision: 'deny', kind: stop.kind, reason: stop.reason };
   }
-  const open = findings(request, declaration, tools).filter((finding) => !delegated(declaration.delegated, finding));
+  const open = findings(request, declaration, tools).filter((finding) => !allowed(declaration, finding));
   return open.length ? outward(request, open) : null;
 }
 
@@ -1310,8 +1450,9 @@ function outward(request, open) {
   if (request.role !== 'orchestrator') {
     return { ...base, decision: 'deny', reason: `外部に影響する操作です: ${what}。このエージェントからは実行できません。オーケストレーターが行うので、この操作が必要なことを報告に書いてください。` };
   }
-  const entries = unique.filter((finding) => !NEVER_DELEGATED.has(finding.kind)).map(entryOf);
-  const how = entries.length ? `毎回の確認を省くには、プロジェクトの ${DECLARATION_PATH} の delegated に ${entries.join('、')} を追加してください。` : '';
+  const entries = unique.filter((finding) => canAllow(finding.kind)).map((finding) => allowEntry(finding.kind, finding.target));
+  // 同じ決まりのキーを 2 つ書くと、後のキーだけが読まれ、先に書いた対象(共有ブランチの追加など)が消える。表に足すように伝える。
+  const how = entries.length ? `毎回の確認を省くには、プロジェクトの ${DECLARATION_PATH} の rules に ${entries.join('、')} を書いてください。同じ決まりがすでにあれば、キーを増やさずに、その表に対象を足してください。` : '';
   if (request.canAsk) return { ...base, decision: 'ask', reason: `外部に影響する操作なので、実行してよいか確認します: ${what}。${how}` };
   return { ...base, decision: 'deny', reason: `外部に影響する操作です: ${what}。利用者に確認して承認を得てから、先頭に確認済みフラグ ${CONFIRMED}=1 を付けたシェルのコマンドで実行し直してください。${how}` };
 }

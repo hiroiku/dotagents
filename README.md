@@ -6,9 +6,9 @@ English | [日本語](docs/README.ja.md)
 
 ## What it does
 
-- **One page per role.** Each role reads everything it needs on every run: the orchestrator session about 10,530 characters, a builder about 7,380, a reviewer about 7,890. The only skills left are the ones for a specific occasion: `architecture`, `ci`, `prompting`, `releases`, `triage`.
+- **One page per role.** Each role reads everything it needs on every run: the orchestrator session about 10,560 characters, a builder about 7,380, a reviewer about 7,890. The only skills left are the ones for a specific occasion: `architecture`, `ci`, `prompting`, `releases`, `triage`.
 - **One way of working, not a menu.** Git is trunk: work integrates into the default branch and a release is a tag on it. The design is layered: six layers with dependencies pointing inward. Both are fixed, not chosen per project, and the git flow also sets the shared branches and the pull-request base the hooks enforce. A project that does not fit them says so in its own documents (`AGENTS.md`, `ARCHITECTURE.md`); the user's instructions and the project's decisions take precedence over the harness's defaults.
-- **Mechanism over prose.** What can be enforced is enforced by a hook, not by a sentence the model has to remember: outward-reaching git and `gh` operations, the push and release checks when a subagent runs them, two procedures (below), and AI attribution in commits unless a project allows it (`allowAiAttribution`). Checks themselves are the project's commands: the declaration's `checks` reach every role as entry points, and the harness runs none of them. The harness sets no time limits or agent counts.
+- **Mechanism over prose.** What can be enforced is enforced by a hook, not by a sentence the model has to remember: outward-reaching git and `gh` operations, the push and release checks when a subagent runs them, two procedures (below), and AI attribution in commits unless a project allows it (`agent:credit-ai` in `rules`). Checks themselves are the project's commands: the declaration's `checks` reach every role as entry points, and the harness runs none of them. The harness sets no time limits or agent counts.
 - **One confirmation line.** The agent decides everything reversible on its own. It stops only for operations that reach outside: pushes to shared branches and tags, pull-request merges, releases, workflow runs and repository settings through `gh`, edits of instruction files and the declaration, messages to people. The harness does not read a project's own commands, since what to guard is the project's decision: a project that wants `terraform apply` or `npm publish` confirmed writes that in the host's permission settings (for example `ask` under `permissions` in Claude Code). Each project can delegate the kinds it trusts.
 
 ### Procedures it stops
@@ -126,20 +126,29 @@ Facts that differ per project live in one file, `.agents/dotagents.jsonc`. Hooks
 ```jsonc
 {
   "$schema": "./dotagents/schema/dotagents.schema.json",
-  // Branches to treat as shared, in addition to the defaults
-  "protected": ["staging"],
-  "delegated": ["merge:main", "tag", "release:v1"],
   "checks": { "edit": "biome check {file}", "commit": "npm run check:changed", "push": "npm run check", "release": "npm run e2e" },
-  // allow AI attribution (blocked when omitted)
-  "allowAiAttribution": true
+  // rule → target → strength. A rule left out keeps its default.
+  "rules": {
+    // ask before pushing to staging too (this makes it a shared branch)
+    "git:push": { "staging": "ask" },
+    "git:push-tag": "allow",
+    "github:merge-pr": { "main": "allow" },
+    "github:publish-release": { "v1": "allow" },
+    // allow AI attribution (blocked when omitted)
+    "agent:credit-ai": "allow"
+  }
 }
 ```
+
+`rules` says, rule by rule, how the hook applies it. The key is the rule, the value is the strength: `deny` (the hook blocks and returns the reason to the agent), `ask` (the hook asks the user), or `allow` (the rule is not applied). To vary it by target, the value becomes a table of target to strength, so the strength is always the innermost value. A rule's prefix names what the operation changes, not the command used: `git:` is the shared repository's history, `github:` is what lives on GitHub. Each rule accepts only the strengths it supports, and the rules that move the line itself (rewriting a shared branch, bypassing branch protection, editing this file) cannot be weakened. A line the harness cannot read is left at its default, and the orchestrator tells the user which line it was.
+
+The older keys `protected`, `delegated`, and `allowAiAttribution` are still read. For a rule that `rules` names, `delegated` and `allowAiAttribution` are not read. Branches in `protected` are always added to the shared branches. Both choices keep a confirmation in place when a project writes the same thing in two places.
 
 What each key means and when to write it is described once, in the `description` fields of [`plugin/schema/dotagents.schema.json`](plugin/schema/dotagents.schema.json). The agents are told that file's path at the start of every session.
 
 ### Project decisions go in AGENTS.md and ARCHITECTURE.md
 
-The declaration holds only what the hooks judge by: `protected`, `delegated`, `checks`, `allowAiAttribution`. The project's own decisions go in two files, by what they are about:
+The declaration holds only what the hooks judge by: `rules` and `checks` (and the older `protected`, `delegated`, `allowAiAttribution`). The project's own decisions go in two files, by what they are about:
 
 - `AGENTS.md`: how agents work in the project (setting up the environment, the commands to run, how work proceeds, what review does not look at). It is the README for agents.
 - `ARCHITECTURE.md`: the technology chosen, the structure, where things go, and the invariants, each with its reason and the condition for revisiting it.

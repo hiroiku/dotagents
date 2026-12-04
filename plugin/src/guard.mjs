@@ -5,15 +5,17 @@
 //   { decision: 'deny', … }      止めて、理由をモデルへ返す
 //   { decision: 'ask', … }       利用者に確かめる(確かめる手段のあるホストでだけ返す)
 //
-// 確かめるのは、外部に影響する操作と、確認ルールそのものを動かす操作だけにする。プロジェクトが `dotagents.jsonc` で
-// 任せた種類は通す。読めない形は通す。判定の誤りで、作業そのものを止めないためである。
+// 確かめるのは、外部に影響する操作と、確認ルールそのものを動かす操作だけにする。プロジェクトが `dotagents.jsonc` の
+// `rules`(と、古い `delegated`)で任せた操作は通す。読めない形は通す。判定の誤りで、作業そのものを止めないためである。
+// 決まりの名前と、決まりごとに書ける強さは、rules.mjs が持つ。
 // これは誤りを防ぐ仕掛けで、隔離ではない。スクリプトの中に隠した操作までは読まない。
 
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { attribution } from './attribution.mjs';
-import { DECLARATION, list, parseDeclaration, policyOf, readDeclaration } from './declaration.mjs';
+import { DECLARATION, parseDeclaration, policyOf, readDeclaration } from './declaration.mjs';
+import { allowEntry, canAllow, glob, labelOf, readRules, sharedBranches, strengthOf } from './rules.mjs';
 import { simpleCommands } from './shell.mjs';
 
 export const CONFIRMED = 'DOTAGENTS_CONFIRMED';
@@ -23,24 +25,7 @@ const WRITERS = new Set(['sed', 'tee', 'cp', 'mv', 'rm', 'ln', 'truncate', 'dd',
 // 人へ届くコネクターの操作。
 const MESSAGE = /(?:^|[_-])(?:send|reply|forward|share|post|publish|invite|respond)(?:[_-]|$)/;
 
-export const KIND_LABELS = {
-  push: '共有ブランチへの push',
-  rewrite: '共有ブランチの書き換えか削除',
-  tag: 'tag の push',
-  merge: 'PR のマージ',
-  bypass: 'ブランチ保護を迂回するマージ',
-  release: 'リリースの公開や変更',
-  settings: 'リポジトリー設定の変更',
-  workflow: 'workflow の起動',
-  message: '他者への連絡や共有',
-  instructions: '指示ファイル(AGENTS.md、CLAUDE.md)の書き換え',
-  policy: '確認ルール(dotagents.jsonc)の書き換え',
-};
 const PACED = new Set(['builder', 'reviewer']);
-// 任せられない種類。線そのものを動かすか、保護を外す操作である。
-const NEVER_DELEGATED = new Set(['rewrite', 'bypass', 'policy']);
-// 任せられる種類。schema の `delegated` の列挙と一致することを、テストが守る。
-export const DELEGABLE = Object.keys(KIND_LABELS).filter((kind) => !NEVER_DELEGATED.has(kind));
 
 // 1 回の判定で、手元の git に尋ねてよい時間と、GitHub に尋ねてよい時間。片方の遅さがもう片方の答えを変えないよう、
 // 別々に持つ。合わせても hook の上限(10 秒)より十分短くする。上限を過ぎると、ホストは hook を失敗として扱い、
@@ -66,19 +51,12 @@ export const command = (file, ms) => {
 // 手元の git と、GitHub に尋ねる gh。
 export const runners = ({ local = LOCAL_MS, github = GITHUB_MS } = {}) => ({ git: command('git', local), gh: command('gh', github) });
 
-const glob = (pattern) => new RegExp(`^${pattern.split('*').map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`);
 const matches = (patterns, name) => patterns.some((pattern) => glob(pattern).test(name));
 const first = (words) => words.find((word) => !word.startsWith('-'));
 
-export function delegated(entries, finding) {
-  if (NEVER_DELEGATED.has(finding.kind)) return false;
-  return list(entries).some((entry) => {
-    const at = entry.indexOf(':');
-    const kind = at < 0 ? entry : entry.slice(0, at);
-    if (kind !== finding.kind) return false;
-    return at < 0 || glob(entry.slice(at + 1)).test(finding.target ?? '');
-  });
-}
+// プロジェクトが任せた操作か。弱められない決まり(書き換え、保護の迂回、設定ファイルの書き換え)は、rules.mjs が allow を
+// 受け付けないので、ここでは任せたことにならない。
+export const allowed = (declaration, finding) => strengthOf(readRules(declaration), finding.kind, finding.target) === 'allow';
 
 // ---------------------------------------------------------------- git と gh
 
@@ -86,7 +64,8 @@ export function delegated(entries, finding) {
 // 本番のブランチがこの名前で残っていることが多く、`dotagents.jsonc` を書くまで、そこへの push が確かめなしで通っていた。
 const CONVENTIONAL = ['main', 'master'];
 
-// 共有ブランチ。リモートのデフォルトブランチ、main と master、`dotagents.jsonc` の protected を合わせる。
+// 共有ブランチ。リモートのデフォルトブランチ、main と master に、`dotagents.jsonc` で追加した名前(rules.mjs の sharedBranches)を
+// 合わせる。guarded は書き換えと追従の判定に、pushed は push の判定に使う。`git:rewrite` にだけ書いた名前は、pushed に入らない。
 // ask は、git にそのリポジトリーについて尋ねる関数である。
 // リモートの既定が記録されていなければ、main と master を既定とみなす。git が答えなければ、どのブランチも既定かも
 // しれないので、すべてを共有ブランチとして扱う(外部に影響する側に倒す)。
@@ -94,7 +73,9 @@ function guardedBranches(ask, remote, declaration) {
   const head = ask('symbolic-ref', '-q', '--short', `refs/remotes/${remote}/HEAD`);
   const unknown = !head && ask('for-each-ref', '--format=%(refname)', `refs/remotes/${remote}/HEAD`) === null;
   const defaults = head ? [head.slice(remote.length + 1)] : CONVENTIONAL;
-  return { defaults, guarded: [...new Set([...(unknown ? ['*'] : []), ...defaults, ...CONVENTIONAL, ...list(declaration.protected)])] };
+  const base = [...(unknown ? ['*'] : []), ...defaults, ...CONVENTIONAL];
+  const rules = readRules(declaration);
+  return { defaults, guarded: [...new Set([...base, ...sharedBranches(rules)])], pushed: [...new Set([...base, ...sharedBranches(rules, 'push')])] };
 }
 
 // git の前に付く大域の指定のうち、次の語を値に取るもの。
@@ -148,16 +129,17 @@ function parsePush(words, cwd, declaration, git) {
   if (isLocalRemote(ask, remote)) return none;
   const force = flags.has('--force') || flags.has('-f') || flags.has('--force-with-lease') || flags.has('--force-if-includes');
   const remove = flags.has('--delete') || flags.has('-d');
-  const { defaults, guarded } = guardedBranches(ask, remote, declaration);
+  const { defaults, guarded, pushed } = guardedBranches(ask, remote, declaration);
   const current = () => ask('symbolic-ref', '-q', '--short', 'HEAD');
   const found = [];
   // 行き先が今いるブランチで、それが分からないとき(git が答えないとき)は、共有ブランチかもしれないものとして扱う。
   const branch = (name, rewrites, removes = false) => {
+    const kind = rewrites || removes ? 'rewrite' : 'push';
     if (!name) {
-      found.push({ kind: rewrites || removes ? 'rewrite' : 'push', target: 'HEAD' });
+      found.push({ kind, target: 'HEAD' });
       return;
     }
-    if (matches(guarded, name)) found.push({ kind: rewrites || removes ? 'rewrite' : 'push', target: name });
+    if (matches(kind === 'rewrite' ? guarded : pushed, name)) found.push({ kind, target: name });
   };
   if (flags.has('--all') || flags.has('--mirror') || flags.has('--branches')) {
     for (const name of defaults) if (matches(guarded, name)) found.push({ kind: force || flags.has('--mirror') ? 'rewrite' : 'push', target: name });
@@ -293,11 +275,6 @@ function editFinding(request) {
 //
 // 外部に影響する操作の確かめとは別に、外すと費用が大きく、見分けが確かな手順だけを止めて、理由を返す。任せることはできない。
 // 追従の merge と PR の base は、利用者が明示して求めたときに、オーケストレーターが確認済みフラグを付けて実行し直せる。
-
-export const PROCEDURE_LABELS = {
-  follow: '追従のための merge',
-  base: 'デフォルトブランチ以外を base にする PR',
-};
 
 // merge と pull で、値を 1 つ取る指定。
 const GIT_VALUED = new Set(['-m', '-s', '-X', '-F', '--file', '--strategy', '--strategy-option', '--into-name', '--cleanup', '--depth', '--deepen', '--shallow-since', '--shallow-exclude', '-j', '--jobs', '--upload-pack', '-o', '--server-option', '--negotiation-tip']);
@@ -478,8 +455,7 @@ export function findings(request, declaration, tools) {
   return found;
 }
 
-const describe = (finding) => `${KIND_LABELS[finding.kind]}${finding.target && finding.target !== '*' ? `(${finding.target})` : ''}`;
-const entryOf = (finding) => `"${finding.kind}${finding.target && finding.target !== '*' ? `:${finding.target}` : ''}"`;
+const describe = (finding) => `${labelOf(finding.kind)}${finding.target && finding.target !== '*' ? `(${finding.target})` : ''}`;
 
 // ビルダーとレビュアーが実行しないチェック。push 時とリリース前のチェックは、バッチを push する前とリリースの前に、メインのセッションで 1 回だけ実行する。
 // 時間では切らない。止めるのは、プロジェクトがその段階に置いたコマンドそのものだけで、引数を足して絞った実行は通す。
@@ -544,15 +520,16 @@ export function decide(request, given) {
   const tools = remembered(given ?? runners());
   const { value: declaration } = readDeclaration(request.cwd);
   if (request.tool === 'shell') {
-    // AI の関与を示す記述は、既定でブロックする。プロジェクトが `"allowAiAttribution": true` と書いたときだけ通す。
-    const stamp = declaration.allowAiAttribution !== true ? attribution(request.command, request.cwd) : null;
+    // AI の関与を示す記述は、既定でブロックする。プロジェクトが `rules` の `"agent:credit-ai": "allow"`(か、古い
+    // `"allowAiAttribution": true`)を書いたときだけ通す。
+    const stamp = strengthOf(readRules(declaration), 'attribution') !== 'allow' ? attribution(request.command, request.cwd) : null;
     if (stamp) return { decision: 'deny', kind: 'attribution', reason: stamp };
     const slow = pace(request, declaration);
     if (slow) return { decision: 'deny', kind: 'pace', reason: slow };
     const stop = procedure(request, declaration, tools);
     if (stop) return { decision: 'deny', kind: stop.kind, reason: stop.reason };
   }
-  const open = findings(request, declaration, tools).filter((finding) => !delegated(declaration.delegated, finding));
+  const open = findings(request, declaration, tools).filter((finding) => !allowed(declaration, finding));
   return open.length ? outward(request, open) : null;
 }
 
@@ -566,8 +543,9 @@ function outward(request, open) {
   if (request.role !== 'orchestrator') {
     return { ...base, decision: 'deny', reason: `外部に影響する操作です: ${what}。このエージェントからは実行できません。オーケストレーターが行うので、この操作が必要なことを報告に書いてください。` };
   }
-  const entries = unique.filter((finding) => !NEVER_DELEGATED.has(finding.kind)).map(entryOf);
-  const how = entries.length ? `毎回の確認を省くには、プロジェクトの ${DECLARATION_PATH} の delegated に ${entries.join('、')} を追加してください。` : '';
+  const entries = unique.filter((finding) => canAllow(finding.kind)).map((finding) => allowEntry(finding.kind, finding.target));
+  // 同じ決まりのキーを 2 つ書くと、後のキーだけが読まれ、先に書いた対象(共有ブランチの追加など)が消える。表に足すように伝える。
+  const how = entries.length ? `毎回の確認を省くには、プロジェクトの ${DECLARATION_PATH} の rules に ${entries.join('、')} を書いてください。同じ決まりがすでにあれば、キーを増やさずに、その表に対象を足してください。` : '';
   if (request.canAsk) return { ...base, decision: 'ask', reason: `外部に影響する操作なので、実行してよいか確認します: ${what}。${how}` };
   return { ...base, decision: 'deny', reason: `外部に影響する操作です: ${what}。利用者に確認して承認を得てから、先頭に確認済みフラグ ${CONFIRMED}=1 を付けたシェルのコマンドで実行し直してください。${how}` };
 }

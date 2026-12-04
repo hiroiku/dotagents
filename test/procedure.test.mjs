@@ -66,6 +66,10 @@ test('作業ブランチの上で、共有ブランチを merge する追従を�
   assert.equal(kind('git merge origin/release/drive-web/v1.73', { declaration: { protected: ['release/*'] } }), 'follow');
   assert.equal(kind('git merge origin/release/drive-web/v1.73', { declaration: { style: { git: 'release-branches' } } }), null);
   assert.equal(kind('git merge origin/staging', { declaration: { protected: ['staging'] } }), 'follow');
+  // rules で push か書き換えを確認にしたブランチも、共有ブランチとして見る。任せると書いただけのブランチは見ない。
+  assert.equal(kind('git merge origin/staging', { declaration: { rules: { 'git:push': { staging: 'ask' } } } }), 'follow');
+  assert.equal(kind('git merge origin/staging', { declaration: { rules: { 'git:rewrite': { staging: 'ask' } } } }), 'follow');
+  assert.equal(kind('git merge origin/staging', { declaration: { rules: { 'git:push': { staging: 'allow' } } } }), null);
   for (const command of ['git merge work/y', 'git merge --abort', 'git merge --continue', 'git merge --ff-only origin/main', 'git merge origin/develop', 'git rebase origin/main']) assert.equal(kind(command), null, command);
 });
 
@@ -74,6 +78,7 @@ test('共有ブランチの上で、作業ブランチを取り込む merge は�
   assert.equal(kind('git merge origin/main', { branch: 'main' }), null);
   assert.equal(kind('git pull', { branch: 'main' }), null);
   assert.equal(kind('git merge work/x', { branch: 'release/drive-web/v1.73', declaration: { protected: ['release/*'] } }), null);
+  assert.equal(kind('git merge work/x', { branch: 'release/drive-web/v1.73', declaration: { rules: { 'git:push': { 'release/*': 'ask' } } } }), null);
   // 今いるブランチが分からない(HEAD が切り離されている)ときは通す。
   assert.equal(kind('git merge origin/main', { branch: null }), null);
 });

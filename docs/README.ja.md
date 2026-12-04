@@ -10,9 +10,9 @@ AI のコーディングエージェント向けのハーネスです。次の�
 
 ## 機能
 
-- **ロールごとの指示**: 各ロールは、必要な指示を毎回すべて読み込みます。常時読み込まれる文は、オーケストレーターで約 10,530 字、ビルダーで約 7,380 字、レビュアーで約 7,890 字です。スキルとして残しているのは、決まった場面でだけ使う `architecture`、`ci`、`prompting`、`releases`、`triage` だけです。
+- **ロールごとの指示**: 各ロールは、必要な指示を毎回すべて読み込みます。常時読み込まれる文は、オーケストレーターで約 10,560 字、ビルダーで約 7,380 字、レビュアーで約 7,890 字です。スキルとして残しているのは、決まった場面でだけ使う `architecture`、`ci`、`prompting`、`releases`、`triage` だけです。
 - **git の運用と設計の固定**: git は trunk(デフォルトブランチにマージし、tag でリリースする)、アーキテクチャーは layered(依存を内側へ向ける 6 つの層)に固定しています。プロジェクトごとには選べません。git の運用は、hook が守る共有ブランチと、PR の base も決めます。合わないプロジェクトでは、利用者の指示とプロジェクトの決めごと(AGENTS.md、`ARCHITECTURE.md`)が優先します。
-- **hook による制御**: hook で強制できる決まりは、指示の文ではなく hook で扱います。対象は、外部に影響する操作、サブエージェントが実行する push 時とリリース前のチェック、下の表の 2 つの手順、AI の署名(`allowAiAttribution` で許可しない限り)です。チェックそのものはプロジェクトのコマンドで、`dotagents.jsonc` の `checks` に書いたコマンドがエージェントに伝わります。ハーネスはチェックを実行しません。時間の上限やエージェントの数の上限は、ハーネスにはありません。
+- **hook による制御**: hook で強制できる決まりは、指示の文ではなく hook で扱います。対象は、外部に影響する操作、サブエージェントが実行する push 時とリリース前のチェック、下の表の 2 つの手順、AI の署名(`rules` の `agent:credit-ai` で許可しない限り)です。チェックそのものはプロジェクトのコマンドで、`dotagents.jsonc` の `checks` に書いたコマンドがエージェントに伝わります。ハーネスはチェックを実行しません。時間の上限やエージェントの数の上限は、ハーネスにはありません。
 - **利用者への確認**: 取り消せることは、エージェントが自分で決めます。利用者に確認するのは、外部に影響する操作だけです。共有ブランチと tag への push、`gh` での PR のマージ、リリース、workflow の起動、リポジトリー設定の変更、指示ファイルと `dotagents.jsonc` の書き換え、他者への連絡が該当します。プロジェクト自身のコマンドは判定しません。どの操作を確認の対象にするかはプロジェクトの判断なので、`terraform apply` や `npm publish` で確認したいプロジェクトは、各ツールの権限の設定(Claude Code なら `permissions` の `ask` など)に書いてください。確認なしで進めてよい種類は、`dotagents.jsonc` に書いて委任できます。
 
 ### ブロックする手順
@@ -130,20 +130,29 @@ Antigravity で守れない決まり:
 ```jsonc
 {
   "$schema": "./dotagents/schema/dotagents.schema.json",
-  // 既定の共有ブランチに追加する名前
-  "protected": ["staging"],
-  "delegated": ["merge:main", "tag", "release:v1"],
   "checks": { "edit": "biome check {file}", "commit": "npm run check:changed", "push": "npm run check", "release": "npm run e2e" },
-  // AI の関与を示す記述を許す(書かなければブロックする)
-  "allowAiAttribution": true
+  // 決まり → 対象 → 強さ。書かない決まりは、既定のまま動く
+  "rules": {
+    // staging への push も確認する(共有ブランチに追加する)
+    "git:push": { "staging": "ask" },
+    "git:push-tag": "allow",
+    "github:merge-pr": { "main": "allow" },
+    "github:publish-release": { "v1": "allow" },
+    // AI の関与を示す記述を許す(書かなければブロックする)
+    "agent:credit-ai": "allow"
+  }
 }
 ```
+
+`rules` には、決まりごとに、hook がどう当てるかを書きます。キーが決まりの名前で、値が強さです。強さは、`deny`(hook がブロックして、理由をエージェントに返す)、`ask`(hook が利用者に確認する)、`allow`(決まりを当てない)です。対象ごとに変えるときは、値を「対象: 強さ」の表にします。強さは、いつも末端の値になります。決まりの名前の接頭辞は、使ったコマンドではなく、変わる先を表します。`git:` は共有リポジトリーの履歴、`github:` は GitHub の上の物です。決まりごとに、書ける強さは限られます。確認の線そのものを動かす決まり(共有ブランチの書き換え、ブランチ保護の迂回、このファイルの書き換え)は、弱められません。読めない行は既定のまま動き、オーケストレーターが、その行を利用者に伝えます。
+
+古い項目の `protected`、`delegated`、`allowAiAttribution` も読みます。`rules` に書いた決まりについては、`delegated` と `allowAiAttribution` を読みません。`protected` に書いた名前は、いつも共有ブランチに追加します。同じことを 2 か所に書いたときに、確認が外れない側に倒すためです。
 
 各項目の意味と、いつ書くかは、[`plugin/schema/dotagents.schema.json`](../plugin/schema/dotagents.schema.json) の `description` の 1 か所にだけ書いています。エージェントには、セッションの開始時に、このファイルのパスを伝えます。
 
 ### プロジェクトの決めごとは AGENTS.md と ARCHITECTURE.md
 
-設定ファイルに書くのは、hook が判定に使うもの(`protected`、`delegated`、`checks`、`allowAiAttribution`)だけです。プロジェクトの決めごとは、中身に合わせて次の 2 つに書きます。
+設定ファイルに書くのは、hook が判定に使うもの(`rules` と `checks`。古い項目の `protected`、`delegated`、`allowAiAttribution`)だけです。プロジェクトの決めごとは、中身に合わせて次の 2 つに書きます。
 
 - `AGENTS.md`: エージェントの作業の手順(環境の準備、ファイルからは読み取れない道具の使い方、作業の進め方、レビューで見ないもの)。README のエージェント版です。
 - `ARCHITECTURE.md`: 技術の選定、構成、配置、不変条件と、それぞれの理由と見直す条件。

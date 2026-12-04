@@ -1,6 +1,9 @@
 // プロジェクトの `.agents/dotagents.jsonc`。プロジェクトが自分で書き、仕組み(hook)が読む。どの項目も省ける。
 // コメント(`//`、`/* */`)と末尾のカンマを書ける(jsonc.mjs)。古い名前の `dotagents.json` は読まない。
 //
+//   rules      決まりごとに、hook がどう当てるか。決まり → 対象 → 強さ(deny、ask、allow)の順に書く。決まりの名前と、
+//              決まりごとに書ける強さは、rules.mjs が持つ。下の protected、delegated、allowAiAttribution と同じことを書ける。
+//              同じ決まりが両方にあれば、rules を採る。
 //   protected  共有ブランチとして扱う名前。リモートのデフォルトブランチと main、master は、書かなくても含まれる。
 //              `*` が使える。
 //   delegated  確かめずに進めてよいと、プロジェクトが任せた種類。`種類` か `種類:対象`。
@@ -25,9 +28,9 @@ import { parseJsonc } from './jsonc.mjs';
 
 export const DECLARATION = path.join('.agents', 'dotagents.jsonc');
 // 読む項目。schema/dotagents.schema.json の項目と一致することを、テストが守る。`$schema` はエディターのための指定で、読まない。
-export const KEYS = ['$schema', 'protected', 'delegated', 'checks', 'allowAiAttribution', 'decisions'];
+export const KEYS = ['$schema', 'rules', 'protected', 'delegated', 'checks', 'allowAiAttribution', 'decisions'];
 export const CHECK_STAGES = ['edit', 'commit', 'push', 'release'];
-const POLICY_KEYS = ['protected', 'delegated', 'checks', 'allowAiAttribution'];
+const POLICY_KEYS = ['rules', 'protected', 'delegated', 'checks', 'allowAiAttribution'];
 
 // コメントと末尾のカンマを許す。読めなければ、行と列を添えて投げる。
 export function parseDeclaration(text) {

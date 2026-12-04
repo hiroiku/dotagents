@@ -31,7 +31,7 @@ test('プロジェクトの決定とチェックの入口は、どのロール�
     assert.match(text, /edit: `biome check \{file\}`/, role);
     assert.match(text, /push: `npm run check`/, role);
   }
-  assert.match(contextFor({ role: 'orchestrator', cwd }), /確認せずに進める: push:develop/);
+  assert.match(contextFor({ role: 'orchestrator', cwd }), /次の操作は、利用者に確認せずに進める: 共有ブランチへの push\(develop\)$/m);
   assert.doesNotMatch(contextFor({ role: 'builder', cwd }), /確認せずに進める/);
   // push 時とリリース前のチェックは、ビルダーとレビュアーにだけ、ブロックされることを伝える。
   for (const role of ['builder', 'reviewer']) assert.match(contextFor({ role, cwd }), /push 時のチェックのコマンドは、バッチを push する前に、メインのセッションで 1 回だけ実行する。このエージェントがそのまま実行すると、hook がブロックする。対象を絞った実行はブロックしない。/, role);
@@ -39,6 +39,26 @@ test('プロジェクトの決定とチェックの入口は、どのロール�
   const both = project({ checks: { push: 'npm run check', release: 'npm run e2e' } });
   assert.match(contextFor({ role: 'builder', cwd: both }), /push 時とリリース前のチェックのコマンドは、バッチを push する前とリリースの前に、メインのセッションで 1 回だけ実行する。/);
   assert.doesNotMatch(contextFor({ role: 'builder', cwd: project({ checks: { edit: 'biome check {file}' } }) }), /メインのセッションで 1 回だけ実行する/);
+});
+
+// 任せた操作は、古い delegated と rules のどちらに書いても、同じ文になる。
+test('rules に任せると書いた操作と、読めなかった行は、オーケストレーターにだけ届く', () => {
+  const allowed = (declaration) => contextFor({ role: 'orchestrator', cwd: project(declaration) }).match(/確認せずに進める: (.*)$/m)?.[1];
+  assert.equal(allowed({ rules: { 'git:push': { develop: 'allow' }, 'git:push-tag': 'allow', 'github:run-workflow': { 'deploy.yml': 'allow' } } }), '共有ブランチへの push(develop)、tag の push、workflow の起動(deploy.yml)');
+  assert.equal(allowed({ rules: { 'git:push': { develop: 'allow' }, 'git:push-tag': 'allow' } }), allowed({ delegated: ['push:develop', 'tag'] }));
+  assert.equal(allowed({ rules: { 'git:push': { '*': 'allow', main: 'ask' } } }), '共有ブランチへの push(main を除く)');
+  assert.equal(allowed({ rules: { 'git:push-tag': { 'nightly-*': 'allow', 'nightly-keep': 'ask' } } }), 'tag の push(nightly-*。nightly-keep を除く)');
+  assert.equal(allowed({ rules: { 'git:push': { develop: 'allow', staging: 'ask' } } }), '共有ブランチへの push(develop)');
+  // rules に書いた決まりでは、古い delegated を読まない。
+  assert.equal(allowed({ delegated: ['push', 'tag'], rules: { 'git:push': { staging: 'ask' } } }), 'tag の push');
+  // 確認にしただけの決まり、弱められない決まり、AI の関与の記述は、任せた操作に並べない。
+  assert.equal(allowed({ rules: { 'git:push': { staging: 'ask' }, 'git:rewrite': 'ask', 'agent:credit-ai': 'allow' } }), undefined);
+  const cwd = project({ rules: { 'git:push': 'deny', 'git:psuh': 'allow', 'github:merge-pr': 'allow' } });
+  const text = contextFor({ role: 'orchestrator', cwd });
+  assert.match(text, /## 読めなかった決まり\n\n[^\n]*既定の動作にしている。次の行を利用者に伝える。\n\n- `"git:push": "deny"`\n- `"git:psuh"`/);
+  assert.match(text, /確認せずに進める: PR のマージ$/m);
+  for (const role of ['builder', 'reviewer', 'worker']) assert.doesNotMatch(contextFor({ role, cwd }), /読めなかった決まり|確認せずに進める/, role);
+  assert.doesNotMatch(contextFor({ role: 'orchestrator', cwd: project({ rules: { 'github:merge-pr': 'allow' } }) }), /読めなかった決まり/);
 });
 
 // 数値は決まりとして読まれ、状況に合わなくても守られる。進め方は、理由と引き換えで書く。
