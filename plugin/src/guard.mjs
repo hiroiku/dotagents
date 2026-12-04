@@ -7,6 +7,7 @@
 //
 // 確かめるのは、外部に影響する操作と、確認ルールそのものを動かす操作だけにする。プロジェクトが `dotagents.jsonc` の
 // `rules`(と、古い `delegated`)で任せた操作は通す。読めない形は通す。判定の誤りで、作業そのものを止めないためである。
+// 定期実行で動く workflow の追加だけは、書き込みの中身を読めないときに止める。ファイルを編集するツールで書き直せば、読めるからである。
 // 決まりの名前と、決まりごとに書ける強さは、rules.mjs が持つ。
 // これは誤りを防ぐ仕掛けで、隔離ではない。スクリプトの中に隠した操作までは読まない。
 
@@ -17,6 +18,7 @@ import { attribution } from './attribution.mjs';
 import { DECLARATION, parseDeclaration, policyOf, readDeclaration } from './declaration.mjs';
 import { allowEntry, canAllow, glob, labelOf, readRules, sharedBranches, strengthOf } from './rules.mjs';
 import { simpleCommands } from './shell.mjs';
+import { isWorkflow, isWorkflowDir, scheduled, scheduleMentions } from './workflow.mjs';
 
 export const CONFIRMED = 'DOTAGENTS_CONFIRMED';
 
@@ -271,6 +273,105 @@ function editFinding(request) {
   return after !== null && after === before ? null : { kind, target: path.basename(file) };
 }
 
+// ---------------------------------------------------------------- 定期実行で動く workflow
+//
+// 定期実行(`on` の `schedule`)は、使われなくなったプロジェクトで止め忘れると、誰も結果を見ないまま動き続ける。
+// workflow への書き込みが定期実行を足すかを、書き込む前に読む。すでに定期実行で動いている workflow の書き換えは、
+// 足す書き込みではないので見ない。人が手で書いた変更、ほかの所から入ったコミット、すでにある定期実行は、ここを通らない。
+
+const readText = (file) => {
+  try {
+    return fs.readFileSync(file, 'utf8');
+  } catch {
+    return undefined;
+  }
+};
+
+// シェルが名前を広げる書き方。どのファイルに当たるかは、hook には分からない。
+const WILDCARD = /[*?[\]{}]/;
+
+// file への書き込みが、定期実行を足すか。after は、書き込んだ後の全文で、分からなければ省く。origin は、名前を変える
+// 書き込み(mv、パッチの Move to)の、変える前の workflow である。定期実行があるかは、変える前のファイルで読む。
+// 足すか分からないときは、unread に、読めなかったもの(書き込みの中身 content か、workflow のきっかけ trigger)を入れる。
+function scheduleHit(file, after, origin) {
+  const state = typeof after === 'string' ? scheduled(after) : null;
+  if (state === false) return null;
+  const current = readText(origin ?? file);
+  const before = current === undefined ? false : scheduled(current);
+  if (before === true) return null;
+  // きっかけを読めない workflow は、書き込む前から読めない。schedule という語のある行が変わっていなければ、定期実行は増えていない。
+  if (before === null && typeof after === 'string' && scheduleMentions(current) === scheduleMentions(after)) return null;
+  const name = path.basename(file);
+  const unread = typeof after === 'string' ? 'trigger' : 'content';
+  return { kind: 'schedule', target: WILDCARD.test(name) ? '*' : name, ...(state === null ? { unread } : {}) };
+}
+
+// ファイルを編集するツールからの書き込み。書き込んだ後の全文が分かれば、そのきっかけを読む。Codex のパッチで全文を
+// 組み立てられなかったときは、足した行に schedule という語が無ければ、定期実行を足していないものとして通す(ほかの行を
+// 消して、すでにある schedule をきっかけの位置に動かす書き換えまでは、見分けない)。ファイルを移すパッチは、移した先で読む。
+function scheduleFinding(request) {
+  const patch = request.patch ?? {};
+  if (patch.kind === 'delete') return null;
+  const source = path.resolve(request.cwd, request.file ?? '');
+  const file = typeof patch.movedTo === 'string' ? path.resolve(request.cwd, patch.movedTo) : source;
+  if (!isWorkflow(file)) return null;
+  const after = typeof request.after === 'string' ? request.after : patch.after;
+  if (typeof after !== 'string' && file === source && typeof patch.added === 'string' && !patch.added.includes('schedule')) return null;
+  return scheduleHit(file, after, file !== source && isWorkflow(source) ? source : undefined);
+}
+
+// 指定があるときだけ、その場でファイルを書き換えるツール。指定が無ければ、読むだけである。perl は、-M と -m の後ろが
+// モジュールの名前なので、-i の前に並べられる指定だけを読む。
+const SED_IN_PLACE = /^(?:-[A-Za-z]*i|--in-place)/;
+const IN_PLACE = { sed: SED_IN_PLACE, gsed: SED_IN_PLACE, perl: /^-[0-9acnlpsw]*i/, yq: /^(?:-[A-Za-z]*i|--inplace)/ };
+// 最後の語(か、-t の値)が書き込み先になるツール。
+const COPIERS = new Set(['cp', 'mv', 'ln', 'install', 'rsync']);
+// 指定を除いた語のすべてが、書き込み先になるツール。
+const OVERWRITERS = new Set(['tee', 'truncate']);
+
+// シェルのコマンドによる workflow への書き込み。書き込み先(file)と、分かるときは書き込む中身(after)を返す。見るのは、
+// リダイレクト、tee と truncate、その場で書き換える指定の付いた sed と perl と yq、cp と mv と ln と install と rsync の
+// 書き込み先、dd の of= である。削除(rm)と、読むだけの使い方(`sed -n`、入力のリダイレクト、workflow を写す元にする cp)は
+// 入れない。git を通した書き込み(apply、mv、checkout、restore)、パッチの適用(patch)、ダウンロード(curl、wget)、
+// ディレクトリーごとの写し、find や xargs を通した書き込み、スクリプトの中からの書き込みまでは読まない。
+function workflowWrites(command) {
+  const [head, ...rest] = command.words;
+  const plain = rest.filter((word) => !word.startsWith('-'));
+  const at = (file) => path.resolve(command.cwd, file);
+  const writes = command.outputs.map((file) => ({ file: at(file) }));
+  if (OVERWRITERS.has(head) || (Object.hasOwn(IN_PLACE, head ?? '') && rest.some((word) => IN_PLACE[head].test(word)))) {
+    writes.push(...plain.map((file) => ({ file: at(file) })));
+  } else if (head === 'dd') {
+    writes.push(...rest.filter((word) => word.startsWith('of=')).map((word) => ({ file: at(word.slice(3)) })));
+  } else if (COPIERS.has(head) && plain.length) {
+    // rsync の -t は、書き込み先ではなく、時刻を保つ指定である。
+    const into = head === 'rsync' ? undefined : optionValue(rest, '-t', '--target-directory');
+    const destination = at(into ?? plain.at(-1));
+    const sources = (into === undefined ? plain.slice(0, -1) : plain).map(at);
+    // 写す元が 1 つのファイルに決まるときは、その中身を、書き込む中身として読む。ln の写す元は、置く場所からの相対なので読まない。
+    const copied = (source, file) => (head === 'ln' ? { file } : { file, after: readText(source), origin: head === 'mv' && isWorkflow(source) ? source : undefined });
+    if (isWorkflowDir(destination)) writes.push(...sources.map((source) => copied(source, path.join(destination, path.basename(source)))));
+    else writes.push(sources.length === 1 ? copied(sources[0], destination) : { file: destination });
+  }
+  return writes.filter((write) => isWorkflow(write.file));
+}
+
+const UNREAD = {
+  content: (name) => `workflow${name}への書き込みを、ブロックしました。書き込んだ後の中身を hook が読めず、定期実行(\`on\` の \`schedule\`)を足す書き込みかどうかを確かめられないためです。ファイルを編集するツールで、書き込んだ後の全文が決まる形(全文の書き込みか、1 か所に決まる置き換え)にして、書き直してください。シェルのコマンドからの書き込みは、中身を読めません。`,
+  trigger: (name) => `workflow${name}への書き込みを、ブロックしました。\`schedule\` という語があるのに、きっかけ(\`on\`)を hook が読めず、定期実行を足す書き込みかどうかを確かめられないためです。\`on:\` の下に、きっかけを 1 行に 1 つずつ書く形(別名や併合を使わない形)にして、書き直してください。`,
+};
+
+// ブロックするときに、モデルへ返す理由。足すかを確かめられない書き込みには、読める形での書き直し方だけを返す(認める行を
+// 案内すると、その workflow への定期実行の追加そのものを認めることになる)。定期実行を足す書き込みには、きっかけの替えを返す。
+// 定期実行を認めるのは利用者なので、オーケストレーターには、設定ファイルに書く行も伝える(その書き換えは、利用者に確認される)。
+function scheduleReason(request, finding) {
+  const name = finding.target === '*' ? '' : `(${finding.target})`;
+  if (finding.unread) return UNREAD[finding.unread](name);
+  const why = `定期実行(\`on\` の \`schedule\`)で動く workflow の追加${name}を、ブロックしました。定期実行は、使われなくなったプロジェクトで止め忘れると、誰も結果を見ないまま動き続けます。変更(push、PR)、リリース、人の操作(\`workflow_dispatch\`)をきっかけにしてください。`;
+  if (request.role !== 'orchestrator') return `${why}定期実行が要るときは、このエージェントからは追加できないので、要ることを報告に書いてください。`;
+  return `${why}利用者が定期実行を明示して求めたときだけ、プロジェクトの ${DECLARATION_PATH} の rules に ${allowEntry('schedule', finding.target)} を書いてから、書き込み直してください。同じ決まりがすでにあれば、キーを増やさずに、その表に対象を足してください。`;
+}
+
 // ---------------------------------------------------------------- 止める手順
 //
 // 外部に影響する操作の確かめとは別に、外すと費用が大きく、見分けが確かな手順だけを止めて、理由を返す。任せることはできない。
@@ -430,7 +531,7 @@ export function procedure(request, declaration, tools) {
 
 export function findings(request, declaration, tools) {
   if (request.tool === 'edit') {
-    const hit = editFinding(request);
+    const hit = editFinding(request) ?? scheduleFinding(request);
     return hit ? [hit] : [];
   }
   if (request.tool === 'connector') {
@@ -446,6 +547,10 @@ export function findings(request, declaration, tools) {
     for (const file of writtenFiles(command)) {
       const kind = fileKind(file);
       if (kind) add({ kind, target: path.basename(file) });
+    }
+    for (const { file, after, origin } of workflowWrites(command)) {
+      const hit = scheduleHit(file, after, origin);
+      if (hit) add(hit);
     }
     if (!command.words.length) continue;
     const head = command.words[0];
@@ -508,6 +613,8 @@ function remembered(tools) {
 // request: { tool: 'shell' | 'edit' | 'connector', cwd, role: 'orchestrator' | 'builder' | 'reviewer' | 'worker', canAsk,
 //            command,                          … shell
 //            file, after,                      … edit(after は書き換えたあとの全文。分からなければ省く)
+//            patch: { kind, after, added,      … edit のうち、Codex のパッチ(kind は add、update、delete。after は組み立てた全文、
+//                     movedTo },                 added は足した行、movedTo は移した先。workflow の判定だけが読む)
 //            name }                            … connector(ツールの名前)
 // 判定は 2 つに分かれる。
 //
@@ -529,7 +636,17 @@ export function decide(request, given) {
     const stop = procedure(request, declaration, tools);
     if (stop) return { decision: 'deny', kind: stop.kind, reason: stop.reason };
   }
-  const open = findings(request, declaration, tools).filter((finding) => !allowed(declaration, finding));
+  const found = findings(request, declaration, tools);
+  // 定期実行で動く workflow の追加は、既定でブロックする。プロジェクトが `rules` の `ci:schedule` を `ask` にすれば、下の確認に
+  // 回り、`allow` にすれば通る。足すかを確かめられない書き込みは、`ask` でもブロックして、読める形での書き直しを求める。
+  // 利用者も、読めない書き込みが定期実行を足すかは判断できないからである。
+  const cron = found.find((finding) => {
+    if (finding.kind !== 'schedule') return false;
+    const strength = strengthOf(readRules(declaration), 'schedule', finding.target);
+    return strength === 'deny' || (strength === 'ask' && Boolean(finding.unread));
+  });
+  if (cron) return { decision: 'deny', kind: 'schedule', reason: scheduleReason(request, cron) };
+  const open = found.filter((finding) => !allowed(declaration, finding));
   return open.length ? outward(request, open) : null;
 }
 

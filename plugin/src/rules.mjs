@@ -6,7 +6,7 @@
 //   }
 //
 // 決まりの名前は「接頭辞:しようとしたこと」にする。接頭辞は、使ったコマンドではなく、変わる先を表す(git は共有リポジトリーの
-// 履歴、github は GitHub の上の物)。共有ブランチの削除と tag の作成は、git と gh api の両方から見分けるので、コマンドの
+// 履歴、github は GitHub の上の物、ci は CI の構成)。共有ブランチの削除と tag の作成は、git と gh api の両方から見分けるので、コマンドの
 // 名前を接頭辞にすると、見張っている範囲とずれる。
 //
 // 強さは、末端の値に書く。1 つの対象に、強さを 2 つ書けないようにするためである。
@@ -34,6 +34,7 @@ export const RULES = {
   'github:change-settings': { kind: 'settings', label: 'リポジトリー設定の変更', strengths: ['ask', 'allow'], targets: true },
   'github:run-workflow': { kind: 'workflow', label: 'workflow の起動', strengths: ['ask', 'allow'], targets: true },
   'github:pr-to-other-base': { kind: 'base', label: 'デフォルトブランチ以外を base にする PR', strengths: ['deny'], targets: false },
+  'ci:schedule': { kind: 'schedule', label: '定期実行で動く workflow の追加', strengths: ['deny', 'ask', 'allow'], targets: true },
   'agent:edit-instructions': { kind: 'instructions', label: '指示ファイル(AGENTS.md、CLAUDE.md)の書き換え', strengths: ['ask', 'allow'], targets: true },
   'agent:edit-policy': { kind: 'policy', label: '確認ルール(dotagents.jsonc)の書き換え', strengths: ['ask'], targets: false },
   'agent:credit-ai': { kind: 'attribution', label: 'AI の関与を示す記述', strengths: ['deny', 'allow'], targets: false },
@@ -53,8 +54,10 @@ const NAME_OF = Object.fromEntries(Object.entries(RULES).map(([name, rule]) => [
 
 export const labelOf = (kind) => RULES[NAME_OF[kind]]?.label ?? kind;
 export const canAllow = (kind) => RULES[NAME_OF[kind]]?.strengths.includes('allow') === true;
-// 利用者への確認を、任せて省ける種類。古い `delegated` に書けるのは、この種類だけである。
-export const DELEGABLE = Object.values(RULES).filter((rule) => rule.strengths.includes('ask') && rule.strengths.includes('allow')).map((rule) => rule.kind);
+// 古い `delegated` に書ける種類。`rules` より後に足した決まり(`ci:schedule`)は、古い項目からは読まない。
+export const DELEGABLE = ['push', 'tag', 'merge', 'release', 'settings', 'workflow', 'instructions', 'message'];
+// 任せる(allow)と、確認(ask)の両方を書ける決まり。任せた操作として、オーケストレーターに伝える。
+const entrustable = (rule) => rule.strengths.includes('ask') && rule.strengths.includes('allow');
 
 export const glob = (pattern) => new RegExp(`^${pattern.split('*').map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`);
 
@@ -136,13 +139,14 @@ export function sharedBranches(policy, kind) {
 export function allowedOperations(policy) {
   const out = [];
   for (const rule of Object.values(RULES)) {
-    if (!DELEGABLE.includes(rule.kind)) continue;
+    if (!entrustable(rule)) continue;
     const entry = policy.rules[rule.kind];
     if (!entry) continue;
     const of = (strength) => [...entry.table].filter(([, value]) => value === strength).map(([pattern]) => pattern);
     const allows = of('allow');
-    const asks = of('ask');
-    // 任せた範囲に、確認する対象が含まれうるとき(任せた書き方に `*` があるとき)は、除く対象も並べる。
+    // 任せていない対象(確認か、ブロック)。
+    const asks = [...entry.table].filter(([, value]) => value !== 'allow').map(([pattern]) => pattern);
+    // 任せた範囲に、任せていない対象が含まれうるとき(任せた書き方に `*` があるとき)は、除く対象も並べる。
     if (entry.all === 'allow' || allows.some(catchAll)) out.push(asks.length ? `${rule.label}(${asks.join('、')} を除く)` : rule.label);
     else if (allows.length) out.push(`${rule.label}(${allows.join('、')}${asks.length && allows.some((pattern) => pattern.includes('*')) ? `。${asks.join('、')} を除く` : ''})`);
   }

@@ -16,20 +16,89 @@ import { CODEX_MARK, codexAgent, roles } from './roles.mjs';
 import { PLACED, placedProject } from './root.mjs';
 
 const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
-const PATCH_FILE = /^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm;
+const PATCH_FILE = /^\*\*\* (Add|Update|Delete) File: (.+)$/;
 
 const roleFrom = (input) => roleOf({ agentId: input.agent_id, agentType: input.agent_id ? input.agent_type : undefined });
 
-// 書き換えたあとの全文。`dotagents.jsonc` の書き換えが、確認ルールを動かすかどうかを見るために使う。
+// 書き換えたあとの全文。`dotagents.jsonc` の書き換えが確認ルールを動かすかと、workflow の書き換えが定期実行を足すかを見るために使う。
 function afterOf(name, toolInput, file) {
   if (name === 'Write') return typeof toolInput.content === 'string' ? toolInput.content : undefined;
   if (name !== 'Edit' || typeof toolInput.old_string !== 'string' || typeof toolInput.new_string !== 'string') return undefined;
   try {
-    const current = fs.readFileSync(file, 'utf8');
+    const raw = fs.readFileSync(file, 'utf8');
+    // 改行が CRLF のファイルでは、LF で書かれた置き換える前の文字列が、そのままでは見つからない。見つからなければ、改行を LF に
+    // そろえた本文に当てる。そろえないと、置き換えが起きないものとして読み、書き換えを見落とす。
+    const current = raw.includes(toolInput.old_string) ? raw : raw.replaceAll('\r\n', '\n');
     return toolInput.replace_all ? current.split(toolInput.old_string).join(toolInput.new_string) : current.replace(toolInput.old_string, () => toolInput.new_string);
   } catch {
     return undefined;
   }
+}
+
+// Codex のパッチの、1 つのファイルを書き換える部分(lines)を、いまのファイルに当てて、書き換えたあとの全文を組み立てる。
+// 塊(@@ で区切る)ごとに、消す行と前後の行の並びを、前の塊より後ろから探して置き換える。並びが見つからないとき、行を足すだけで
+// 置く位置が決まらないとき、ファイルを読めないときは、分からないものとして返す。
+function patched(file, lines) {
+  let text;
+  try {
+    // パッチの行は改行を外して読むので、改行が CRLF のファイルも、行に分けてから当てる。
+    text = fs.readFileSync(file, 'utf8').split(/\r?\n/);
+  } catch {
+    return undefined;
+  }
+  let cursor = 0;
+  let old = [];
+  let fresh = [];
+  const apply = () => {
+    if (!old.length && !fresh.length) return true;
+    const at = old.length ? text.findIndex((_, index) => index >= cursor && old.every((line, k) => text[index + k] === line)) : -1;
+    if (at < 0) return false;
+    text.splice(at, old.length, ...fresh);
+    cursor = at + fresh.length;
+    old = [];
+    fresh = [];
+    return true;
+  };
+  for (const line of lines) {
+    if (line.startsWith('@@') || line.startsWith('*** ')) {
+      if (!apply()) return undefined;
+    } else if (line.startsWith('+')) {
+      fresh.push(line.slice(1));
+    } else if (line.startsWith('-')) {
+      old.push(line.slice(1));
+    } else {
+      old.push(line.slice(1));
+      fresh.push(line.slice(1));
+    }
+  }
+  return apply() ? text.join('\n') : undefined;
+}
+
+// Codex のパッチを、ファイルごとの書き込みに分ける。kind は add、update、delete。added は足した行、after は書き換えたあとの
+// 全文(Add File では足した行そのもの。Update File では組み立てた全文で、組み立てられなければ省く)。定期実行で動く workflow の
+// 判定だけが読む。確認ルールの書き換えの判定には渡さない(パッチでの書き換えは、これまでどおり、いつも確かめる)。
+// ファイルを移す指定(Move to)があれば、移した先を movedTo に入れる。パッチの形は Codex の資料による。実機では確かめていない。
+function patchWrites(text, cwd) {
+  const sections = [];
+  let section = null;
+  for (const line of String(text).split(/\r?\n/)) {
+    const head = PATCH_FILE.exec(line);
+    if (head) {
+      section = { kind: head[1].toLowerCase(), file: head[2].trim(), lines: [] };
+      sections.push(section);
+    } else if (/^\*\*\* (?:Begin|End) Patch/.test(line)) {
+      section = null;
+    } else if (section) {
+      section.lines.push(line);
+    }
+  }
+  return sections.map(({ kind, file, lines }) => {
+    if (kind === 'delete') return { file, patch: { kind } };
+    const added = lines.filter((line) => line.startsWith('+')).map((line) => line.slice(1)).join('\n');
+    const after = kind === 'add' ? added : patched(path.resolve(cwd, file), lines);
+    const movedTo = lines.map((line) => /^\*\*\* Move to: (.+)$/.exec(line)).find(Boolean)?.[1].trim();
+    return { file, patch: { kind, added, ...(after === undefined ? {} : { after }), ...(movedTo ? { movedTo } : {}) } };
+  });
 }
 
 // Codex は plugin でエージェントを運べない。個人の環境にインストールしたときは、エージェントの定義から導いた TOML を、
@@ -61,7 +130,7 @@ export function requests(host, input) {
   // 確かめる画面を出せるのは Claude Code だけである。Codex は ask を受け取ると、止めずに通してしまう。
   const base = { cwd, role, canAsk: host === 'claude' };
   if (host === 'codex' && name === 'apply_patch') {
-    return [...String(toolInput.command ?? '').matchAll(PATCH_FILE)].map(([, file]) => ({ ...base, tool: 'edit', file: file.trim() }));
+    return patchWrites(toolInput.command ?? '', cwd).map(({ file, patch }) => ({ ...base, tool: 'edit', file, patch }));
   }
   if (name === 'Bash' && typeof toolInput.command === 'string') {
     return [{ ...base, tool: 'shell', command: toolInput.command }];

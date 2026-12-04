@@ -16,17 +16,20 @@ const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash']);
 const RTK_RUNNERS = new Set(['run', 'bypass', 'proxy', 'err', 'test', 'summary']);
 
 // 文字列を、連結の区切りで分けた語の並びにする。リダイレクトの先は語に入れず、並びの targets に集める。
+// そのうち、書き込む向き(>、>>、&>、<>)の先は、outputs にも集める。
 export function parse(text) {
   const commands = [];
   let words = [];
   let targets = [];
+  let outputs = [];
   let word = null;
-  let skip = false; // 次の語はリダイレクトの先
+  let skip = false; // 次の語はリダイレクトの先('in' か 'out')
   let heredocs = [];
   const push = () => {
     if (word === null) return;
     if (skip) {
       targets.push(word);
+      if (skip === 'out') outputs.push(word);
       skip = false;
     } else {
       words.push(word);
@@ -36,9 +39,10 @@ export function parse(text) {
   const end = () => {
     push();
     skip = false;
-    if (words.length || targets.length) commands.push(Object.assign(words, { targets }));
+    if (words.length || targets.length) commands.push(Object.assign(words, { targets, outputs }));
     words = [];
     targets = [];
+    outputs = [];
   };
   const n = text.length;
   let i = 0;
@@ -96,7 +100,7 @@ export function parse(text) {
       else push();
       let j = i + 1;
       while (j < n && '>&|'.includes(text[j])) j += 1;
-      skip = true;
+      skip = text.slice(i, j).includes('>') ? 'out' : 'in';
       i = j;
     } else if (c === ';' || c === '(' || c === ')' || c === '`') {
       end();
@@ -208,7 +212,7 @@ export function simpleCommands(text, cwd = process.cwd(), depth = 0) {
   for (const raw of parse(text)) {
     const { words, assignments } = unwrap(raw);
     if (!words.length) {
-      if (raw.targets?.length) out.push({ words, assignments, targets: raw.targets, cwd: here });
+      if (raw.targets?.length) out.push({ words, assignments, targets: raw.targets, outputs: raw.outputs ?? [], cwd: here });
       continue;
     }
     const head = words[0];
@@ -227,7 +231,7 @@ export function simpleCommands(text, cwd = process.cwd(), depth = 0) {
       out.push(...simpleCommands(words.slice(1).join(' '), here, depth + 1));
       continue;
     }
-    out.push({ words, assignments, targets: raw.targets ?? [], cwd: here });
+    out.push({ words, assignments, targets: raw.targets ?? [], outputs: raw.outputs ?? [], cwd: here });
   }
   return out;
 }

@@ -133,3 +133,17 @@ test('Antigravity の manifest は、資料の schema が許す項目だけを�
   assert.match(manifest.name, /^[a-z0-9]+(-[a-z0-9]+)*$/);
   assert.equal(fs.existsSync(path.join(ROOT, 'antigravity', 'plugin.json')), true);
 });
+
+test('Antigravity: 定期実行で動く workflow の追加を、理由を添えて止める', () => {
+  const cwd = project();
+  const dir = path.join(cwd, '.github', 'workflows');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'ci.yml'), 'name: ci\non:\n  push:\njobs: {}\n');
+  const nightly = 'on:\n  schedule:\n    - cron: "0 3 * * *"\njobs: {}\n';
+  const stopped = tool(cwd, 'write_to_file', { TargetFile: path.join(dir, 'nightly.yml'), CodeContent: nightly, Overwrite: true });
+  assert.equal(stopped.decision, 'deny');
+  assert.match(stopped.reason, /workflow_dispatch/);
+  assert.equal(tool(cwd, 'replace_file_content', { TargetFile: path.join(dir, 'ci.yml'), TargetContent: '  push:\n', ReplacementContent: '  push:\n  schedule:\n    - cron: "0 3 * * *"\n', AllowMultiple: false }).decision, 'deny');
+  assert.equal(tool(cwd, 'replace_file_content', { TargetFile: path.join(dir, 'ci.yml'), TargetContent: 'name: ci', ReplacementContent: 'name: check', AllowMultiple: false }).decision, 'allow');
+  assert.equal(tool(cwd, 'run_command', { CommandLine: 'echo x > .github/workflows/ci.yml', Cwd: cwd }).decision, 'deny');
+});

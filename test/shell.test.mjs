@@ -8,6 +8,12 @@ test('連結、引用符、リダイレクトを読み分ける', () => {
   assert.deepEqual(heads('a b && c "d e" | f; g'), ['a b', 'c d e', 'f', 'g']);
   assert.deepEqual(heads("echo 'x; y' > out.txt 2>&1"), ['echo x; y']);
   assert.deepEqual(parse('echo hi > a.txt >> b.txt')[0].targets, ['a.txt', 'b.txt']);
+  // 書き込む向きのリダイレクトの先だけを、outputs に集める。
+  const [mixed] = parse('sort < in.txt > out.txt 2>> err.log &> all.log');
+  assert.deepEqual(mixed.targets, ['in.txt', 'out.txt', 'err.log', 'all.log']);
+  assert.deepEqual(mixed.outputs, ['out.txt', 'err.log', 'all.log']);
+  assert.deepEqual(simpleCommands('wc -l < in.txt', '/repo')[0].outputs, []);
+  assert.deepEqual(simpleCommands('> out.txt', '/repo')[0].outputs, ['out.txt']);
   assert.deepEqual(heads('# comment\nls # trailing'), ['ls']);
 });
 

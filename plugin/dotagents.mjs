@@ -415,7 +415,7 @@ export function antigravityAgent(role, naming, prefix = 'dotagents') {
 //   }
 //
 // 決まりの名前は「接頭辞:しようとしたこと」にする。接頭辞は、使ったコマンドではなく、変わる先を表す(git は共有リポジトリーの
-// 履歴、github は GitHub の上の物)。共有ブランチの削除と tag の作成は、git と gh api の両方から見分けるので、コマンドの
+// 履歴、github は GitHub の上の物、ci は CI の構成)。共有ブランチの削除と tag の作成は、git と gh api の両方から見分けるので、コマンドの
 // 名前を接頭辞にすると、見張っている範囲とずれる。
 //
 // 強さは、末端の値に書く。1 つの対象に、強さを 2 つ書けないようにするためである。
@@ -442,6 +442,7 @@ export const RULES = {
   'github:change-settings': { kind: 'settings', label: 'リポジトリー設定の変更', strengths: ['ask', 'allow'], targets: true },
   'github:run-workflow': { kind: 'workflow', label: 'workflow の起動', strengths: ['ask', 'allow'], targets: true },
   'github:pr-to-other-base': { kind: 'base', label: 'デフォルトブランチ以外を base にする PR', strengths: ['deny'], targets: false },
+  'ci:schedule': { kind: 'schedule', label: '定期実行で動く workflow の追加', strengths: ['deny', 'ask', 'allow'], targets: true },
   'agent:edit-instructions': { kind: 'instructions', label: '指示ファイル(AGENTS.md、CLAUDE.md)の書き換え', strengths: ['ask', 'allow'], targets: true },
   'agent:edit-policy': { kind: 'policy', label: '確認ルール(dotagents.jsonc)の書き換え', strengths: ['ask'], targets: false },
   'agent:credit-ai': { kind: 'attribution', label: 'AI の関与を示す記述', strengths: ['deny', 'allow'], targets: false },
@@ -461,8 +462,10 @@ const NAME_OF = Object.fromEntries(Object.entries(RULES).map(([name, rule]) => [
 
 export const labelOf = (kind) => RULES[NAME_OF[kind]]?.label ?? kind;
 export const canAllow = (kind) => RULES[NAME_OF[kind]]?.strengths.includes('allow') === true;
-// 利用者への確認を、任せて省ける種類。古い `delegated` に書けるのは、この種類だけである。
-export const DELEGABLE = Object.values(RULES).filter((rule) => rule.strengths.includes('ask') && rule.strengths.includes('allow')).map((rule) => rule.kind);
+// 古い `delegated` に書ける種類。`rules` より後に足した決まり(`ci:schedule`)は、古い項目からは読まない。
+export const DELEGABLE = ['push', 'tag', 'merge', 'release', 'settings', 'workflow', 'instructions', 'message'];
+// 任せる(allow)と、確認(ask)の両方を書ける決まり。任せた操作として、オーケストレーターに伝える。
+const entrustable = (rule) => rule.strengths.includes('ask') && rule.strengths.includes('allow');
 
 export const glob = (pattern) => new RegExp(`^${pattern.split('*').map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`);
 
@@ -544,13 +547,14 @@ export function sharedBranches(policy, kind) {
 export function allowedOperations(policy) {
   const out = [];
   for (const rule of Object.values(RULES)) {
-    if (!DELEGABLE.includes(rule.kind)) continue;
+    if (!entrustable(rule)) continue;
     const entry = policy.rules[rule.kind];
     if (!entry) continue;
     const of = (strength) => [...entry.table].filter(([, value]) => value === strength).map(([pattern]) => pattern);
     const allows = of('allow');
-    const asks = of('ask');
-    // 任せた範囲に、確認する対象が含まれうるとき(任せた書き方に `*` があるとき)は、除く対象も並べる。
+    // 任せていない対象(確認か、ブロック)。
+    const asks = [...entry.table].filter(([, value]) => value !== 'allow').map(([pattern]) => pattern);
+    // 任せた範囲に、任せていない対象が含まれうるとき(任せた書き方に `*` があるとき)は、除く対象も並べる。
     if (entry.all === 'allow' || allows.some(catchAll)) out.push(asks.length ? `${rule.label}(${asks.join('、')} を除く)` : rule.label);
     else if (allows.length) out.push(`${rule.label}(${allows.join('、')}${asks.length && allows.some((pattern) => pattern.includes('*')) ? `。${asks.join('、')} を除く` : ''})`);
   }
@@ -694,17 +698,20 @@ const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash']);
 const RTK_RUNNERS = new Set(['run', 'bypass', 'proxy', 'err', 'test', 'summary']);
 
 // 文字列を、連結の区切りで分けた語の並びにする。リダイレクトの先は語に入れず、並びの targets に集める。
+// そのうち、書き込む向き(>、>>、&>、<>)の先は、outputs にも集める。
 export function parse(text) {
   const commands = [];
   let words = [];
   let targets = [];
+  let outputs = [];
   let word = null;
-  let skip = false; // 次の語はリダイレクトの先
+  let skip = false; // 次の語はリダイレクトの先('in' か 'out')
   let heredocs = [];
   const push = () => {
     if (word === null) return;
     if (skip) {
       targets.push(word);
+      if (skip === 'out') outputs.push(word);
       skip = false;
     } else {
       words.push(word);
@@ -714,9 +721,10 @@ export function parse(text) {
   const end = () => {
     push();
     skip = false;
-    if (words.length || targets.length) commands.push(Object.assign(words, { targets }));
+    if (words.length || targets.length) commands.push(Object.assign(words, { targets, outputs }));
     words = [];
     targets = [];
+    outputs = [];
   };
   const n = text.length;
   let i = 0;
@@ -774,7 +782,7 @@ export function parse(text) {
       else push();
       let j = i + 1;
       while (j < n && '>&|'.includes(text[j])) j += 1;
-      skip = true;
+      skip = text.slice(i, j).includes('>') ? 'out' : 'in';
       i = j;
     } else if (c === ';' || c === '(' || c === ')' || c === '`') {
       end();
@@ -886,7 +894,7 @@ export function simpleCommands(text, cwd = process.cwd(), depth = 0) {
   for (const raw of parse(text)) {
     const { words, assignments } = unwrap(raw);
     if (!words.length) {
-      if (raw.targets?.length) out.push({ words, assignments, targets: raw.targets, cwd: here });
+      if (raw.targets?.length) out.push({ words, assignments, targets: raw.targets, outputs: raw.outputs ?? [], cwd: here });
       continue;
     }
     const head = words[0];
@@ -905,9 +913,119 @@ export function simpleCommands(text, cwd = process.cwd(), depth = 0) {
       out.push(...simpleCommands(words.slice(1).join(' '), here, depth + 1));
       continue;
     }
-    out.push({ words, assignments, targets: raw.targets ?? [], cwd: here });
+    out.push({ words, assignments, targets: raw.targets ?? [], outputs: raw.outputs ?? [], cwd: here });
   }
   return out;
+}
+
+// ======================================================================== src/workflow.mjs
+
+// GitHub Actions の workflow が、定期実行(`on` の `schedule`)をきっかけに持つかを読む。
+//
+// ハーネスは依存を持たないので、YAML をすべては読まない。読むのは、根の `on` と、その直下に並ぶきっかけの名前だけである。
+// `schedule` という語がどこにも無ければ、定期実行は無い。語があるのに `on` を読めない形(別名、併合、波括弧で書いた根など)は、
+// 分からないもの(null)として返す。呼び出す側が、止める側に倒す。
+
+
+// GitHub が workflow として読むのは、`.github/workflows` の直下にある .yml と .yaml である。そのディレクトリーが
+// リポジトリーの根にあるかは見ない。
+const WORKFLOW_FILE = /(?:^|\/)\.github\/workflows\/[^/]+\.ya?ml$/;
+const WORKFLOW_DIR = /(?:^|\/)\.github\/workflows\/?$/;
+const slashed = (file) => file.split(path.sep).join('/');
+
+export const isWorkflow = (file) => WORKFLOW_FILE.test(slashed(file));
+export const isWorkflowDir = (file) => WORKFLOW_DIR.test(slashed(file));
+
+// 引用符の外にある注釈(行頭か、空白の後の #)を外す。
+function uncomment(line) {
+  let quote = null;
+  for (let i = 0; i < line.length; i += 1) {
+    const c = line[i];
+    if (quote) {
+      if (quote === '"' && c === '\\') i += 1;
+      else if (c === quote) quote = null;
+    } else if (c === '"' || c === "'") {
+      quote = c;
+    } else if (c === '#' && (i === 0 || /\s/.test(line[i - 1]))) {
+      return line.slice(0, i);
+    }
+  }
+  return line;
+}
+
+const indentOf = (line) => line.length - line.trimStart().length;
+const unquoted = (text) => text.trim().replace(/^(['"])(.*)\1$/, '$2');
+
+// 波括弧か角括弧で書いた `on` の、いちばん外側に並ぶ名前に schedule があるか。括弧が閉じなければ、分からない。
+// 内側の名前(手動の起動の入力に付けた schedule など)は、きっかけではないので読まない。
+function flowHasSchedule(text) {
+  let depth = 0;
+  let quote = null;
+  let outer = '';
+  for (const c of text) {
+    if (quote) {
+      if (c === quote) quote = null;
+      else if (depth === 1) outer += c;
+    } else if (c === '"' || c === "'") {
+      quote = c;
+    } else if (c === '[' || c === '{') {
+      depth += 1;
+    } else if (c === ']' || c === '}') {
+      depth -= 1;
+      if (depth === 0) return outer.split(',').some((part) => part.split(':')[0].trim() === 'schedule');
+    } else if (depth === 1) {
+      outer += c;
+    }
+  }
+  return null;
+}
+
+// `on` の値(同じ行に書いた value と、字下げして続く body)から、直下のきっかけに schedule があるかを読む。
+// 括弧で書いた値は、閉じる括弧が字下げ無しで置かれることがあるので、後ろの行のすべて(rest)から、括弧が閉じる所までを読む。
+function triggerHasSchedule(value, body, rest) {
+  const inline = value.trim();
+  if (inline.startsWith('[') || inline.startsWith('{')) return flowHasSchedule([inline, ...rest].join('\n'));
+  // 別名(*)、錨(&)、タグ(!)、複数行の文字列(| と >)は、きっかけの並びとして読めない。
+  if (inline) return /^[&*!|>]/.test(inline) ? null : unquoted(inline) === 'schedule';
+  if (!body.length) return false;
+  const level = indentOf(body[0]);
+  let unclear = false;
+  for (const line of body) {
+    const depth = indentOf(line);
+    if (depth > level) continue;
+    const entry = line.trim().replace(/^-\s+/, '');
+    const name = depth === level ? /^(['"]?)([A-Za-z_][\w-]*)\1\s*(?::(?:\s|$)|$)/.exec(entry) : null;
+    if (name?.[2] === 'schedule') return true;
+    if (!name) unclear = true;
+  }
+  return unclear ? null : false;
+}
+
+// 注釈と空の行を外した行の並び。先頭の BOM は、字下げとして数えないように外す。
+const contentLines = (text) => String(text).replace(/^\uFEFF/, '').split(/\r?\n/).map((line) => uncomment(line).trimEnd()).filter((line) => line.trim() && !/^(?:---|\.\.\.)(?:\s|$)/.test(line));
+
+// schedule という語のある行。きっかけを読めない workflow で、書き換えの前と後を比べるために使う。
+export const scheduleMentions = (text) => contentLines(text).filter((line) => line.includes('schedule')).map((line) => line.trim()).join('\n');
+
+// workflow の本文が、定期実行をきっかけに持つか。持てば true、持たなければ false、読めなければ null を返す。
+export function scheduled(text) {
+  const lines = contentLines(text);
+  if (!lines.some((line) => line.includes('schedule'))) return false;
+  const root = indentOf(lines[0]);
+  let found = false;
+  let unclear = false;
+  for (let i = 0; i < lines.length; i += 1) {
+    if (indentOf(lines[i]) !== root) continue;
+    const key = /^(?:on|"on"|'on')\s*:(?:\s+(.*))?$/.exec(lines[i].trim());
+    if (!key) continue;
+    found = true;
+    const body = [];
+    for (let k = i + 1; k < lines.length && indentOf(lines[k]) > root; k += 1) body.push(lines[k]);
+    const has = triggerHasSchedule(key[1] ?? '', body, lines.slice(i + 1));
+    if (has) return true;
+    if (has === null) unclear = true;
+  }
+  return found && !unclear ? false : null;
 }
 
 // ======================================================================== src/guard.mjs
@@ -921,6 +1039,7 @@ export function simpleCommands(text, cwd = process.cwd(), depth = 0) {
 //
 // 確かめるのは、外部に影響する操作と、確認ルールそのものを動かす操作だけにする。プロジェクトが `dotagents.jsonc` の
 // `rules`(と、古い `delegated`)で任せた操作は通す。読めない形は通す。判定の誤りで、作業そのものを止めないためである。
+// 定期実行で動く workflow の追加だけは、書き込みの中身を読めないときに止める。ファイルを編集するツールで書き直せば、読めるからである。
 // 決まりの名前と、決まりごとに書ける強さは、rules.mjs が持つ。
 // これは誤りを防ぐ仕掛けで、隔離ではない。スクリプトの中に隠した操作までは読まない。
 
@@ -1178,6 +1297,105 @@ function editFinding(request) {
   return after !== null && after === before ? null : { kind, target: path.basename(file) };
 }
 
+// ---------------------------------------------------------------- 定期実行で動く workflow
+//
+// 定期実行(`on` の `schedule`)は、使われなくなったプロジェクトで止め忘れると、誰も結果を見ないまま動き続ける。
+// workflow への書き込みが定期実行を足すかを、書き込む前に読む。すでに定期実行で動いている workflow の書き換えは、
+// 足す書き込みではないので見ない。人が手で書いた変更、ほかの所から入ったコミット、すでにある定期実行は、ここを通らない。
+
+const readText = (file) => {
+  try {
+    return fs.readFileSync(file, 'utf8');
+  } catch {
+    return undefined;
+  }
+};
+
+// シェルが名前を広げる書き方。どのファイルに当たるかは、hook には分からない。
+const WILDCARD = /[*?[\]{}]/;
+
+// file への書き込みが、定期実行を足すか。after は、書き込んだ後の全文で、分からなければ省く。origin は、名前を変える
+// 書き込み(mv、パッチの Move to)の、変える前の workflow である。定期実行があるかは、変える前のファイルで読む。
+// 足すか分からないときは、unread に、読めなかったもの(書き込みの中身 content か、workflow のきっかけ trigger)を入れる。
+function scheduleHit(file, after, origin) {
+  const state = typeof after === 'string' ? scheduled(after) : null;
+  if (state === false) return null;
+  const current = readText(origin ?? file);
+  const before = current === undefined ? false : scheduled(current);
+  if (before === true) return null;
+  // きっかけを読めない workflow は、書き込む前から読めない。schedule という語のある行が変わっていなければ、定期実行は増えていない。
+  if (before === null && typeof after === 'string' && scheduleMentions(current) === scheduleMentions(after)) return null;
+  const name = path.basename(file);
+  const unread = typeof after === 'string' ? 'trigger' : 'content';
+  return { kind: 'schedule', target: WILDCARD.test(name) ? '*' : name, ...(state === null ? { unread } : {}) };
+}
+
+// ファイルを編集するツールからの書き込み。書き込んだ後の全文が分かれば、そのきっかけを読む。Codex のパッチで全文を
+// 組み立てられなかったときは、足した行に schedule という語が無ければ、定期実行を足していないものとして通す(ほかの行を
+// 消して、すでにある schedule をきっかけの位置に動かす書き換えまでは、見分けない)。ファイルを移すパッチは、移した先で読む。
+function scheduleFinding(request) {
+  const patch = request.patch ?? {};
+  if (patch.kind === 'delete') return null;
+  const source = path.resolve(request.cwd, request.file ?? '');
+  const file = typeof patch.movedTo === 'string' ? path.resolve(request.cwd, patch.movedTo) : source;
+  if (!isWorkflow(file)) return null;
+  const after = typeof request.after === 'string' ? request.after : patch.after;
+  if (typeof after !== 'string' && file === source && typeof patch.added === 'string' && !patch.added.includes('schedule')) return null;
+  return scheduleHit(file, after, file !== source && isWorkflow(source) ? source : undefined);
+}
+
+// 指定があるときだけ、その場でファイルを書き換えるツール。指定が無ければ、読むだけである。perl は、-M と -m の後ろが
+// モジュールの名前なので、-i の前に並べられる指定だけを読む。
+const SED_IN_PLACE = /^(?:-[A-Za-z]*i|--in-place)/;
+const IN_PLACE = { sed: SED_IN_PLACE, gsed: SED_IN_PLACE, perl: /^-[0-9acnlpsw]*i/, yq: /^(?:-[A-Za-z]*i|--inplace)/ };
+// 最後の語(か、-t の値)が書き込み先になるツール。
+const COPIERS = new Set(['cp', 'mv', 'ln', 'install', 'rsync']);
+// 指定を除いた語のすべてが、書き込み先になるツール。
+const OVERWRITERS = new Set(['tee', 'truncate']);
+
+// シェルのコマンドによる workflow への書き込み。書き込み先(file)と、分かるときは書き込む中身(after)を返す。見るのは、
+// リダイレクト、tee と truncate、その場で書き換える指定の付いた sed と perl と yq、cp と mv と ln と install と rsync の
+// 書き込み先、dd の of= である。削除(rm)と、読むだけの使い方(`sed -n`、入力のリダイレクト、workflow を写す元にする cp)は
+// 入れない。git を通した書き込み(apply、mv、checkout、restore)、パッチの適用(patch)、ダウンロード(curl、wget)、
+// ディレクトリーごとの写し、find や xargs を通した書き込み、スクリプトの中からの書き込みまでは読まない。
+function workflowWrites(command) {
+  const [head, ...rest] = command.words;
+  const plain = rest.filter((word) => !word.startsWith('-'));
+  const at = (file) => path.resolve(command.cwd, file);
+  const writes = command.outputs.map((file) => ({ file: at(file) }));
+  if (OVERWRITERS.has(head) || (Object.hasOwn(IN_PLACE, head ?? '') && rest.some((word) => IN_PLACE[head].test(word)))) {
+    writes.push(...plain.map((file) => ({ file: at(file) })));
+  } else if (head === 'dd') {
+    writes.push(...rest.filter((word) => word.startsWith('of=')).map((word) => ({ file: at(word.slice(3)) })));
+  } else if (COPIERS.has(head) && plain.length) {
+    // rsync の -t は、書き込み先ではなく、時刻を保つ指定である。
+    const into = head === 'rsync' ? undefined : optionValue(rest, '-t', '--target-directory');
+    const destination = at(into ?? plain.at(-1));
+    const sources = (into === undefined ? plain.slice(0, -1) : plain).map(at);
+    // 写す元が 1 つのファイルに決まるときは、その中身を、書き込む中身として読む。ln の写す元は、置く場所からの相対なので読まない。
+    const copied = (source, file) => (head === 'ln' ? { file } : { file, after: readText(source), origin: head === 'mv' && isWorkflow(source) ? source : undefined });
+    if (isWorkflowDir(destination)) writes.push(...sources.map((source) => copied(source, path.join(destination, path.basename(source)))));
+    else writes.push(sources.length === 1 ? copied(sources[0], destination) : { file: destination });
+  }
+  return writes.filter((write) => isWorkflow(write.file));
+}
+
+const UNREAD = {
+  content: (name) => `workflow${name}への書き込みを、ブロックしました。書き込んだ後の中身を hook が読めず、定期実行(\`on\` の \`schedule\`)を足す書き込みかどうかを確かめられないためです。ファイルを編集するツールで、書き込んだ後の全文が決まる形(全文の書き込みか、1 か所に決まる置き換え)にして、書き直してください。シェルのコマンドからの書き込みは、中身を読めません。`,
+  trigger: (name) => `workflow${name}への書き込みを、ブロックしました。\`schedule\` という語があるのに、きっかけ(\`on\`)を hook が読めず、定期実行を足す書き込みかどうかを確かめられないためです。\`on:\` の下に、きっかけを 1 行に 1 つずつ書く形(別名や併合を使わない形)にして、書き直してください。`,
+};
+
+// ブロックするときに、モデルへ返す理由。足すかを確かめられない書き込みには、読める形での書き直し方だけを返す(認める行を
+// 案内すると、その workflow への定期実行の追加そのものを認めることになる)。定期実行を足す書き込みには、きっかけの替えを返す。
+// 定期実行を認めるのは利用者なので、オーケストレーターには、設定ファイルに書く行も伝える(その書き換えは、利用者に確認される)。
+function scheduleReason(request, finding) {
+  const name = finding.target === '*' ? '' : `(${finding.target})`;
+  if (finding.unread) return UNREAD[finding.unread](name);
+  const why = `定期実行(\`on\` の \`schedule\`)で動く workflow の追加${name}を、ブロックしました。定期実行は、使われなくなったプロジェクトで止め忘れると、誰も結果を見ないまま動き続けます。変更(push、PR)、リリース、人の操作(\`workflow_dispatch\`)をきっかけにしてください。`;
+  if (request.role !== 'orchestrator') return `${why}定期実行が要るときは、このエージェントからは追加できないので、要ることを報告に書いてください。`;
+  return `${why}利用者が定期実行を明示して求めたときだけ、プロジェクトの ${DECLARATION_PATH} の rules に ${allowEntry('schedule', finding.target)} を書いてから、書き込み直してください。同じ決まりがすでにあれば、キーを増やさずに、その表に対象を足してください。`;
+}
+
 // ---------------------------------------------------------------- 止める手順
 //
 // 外部に影響する操作の確かめとは別に、外すと費用が大きく、見分けが確かな手順だけを止めて、理由を返す。任せることはできない。
@@ -1337,7 +1555,7 @@ export function procedure(request, declaration, tools) {
 
 export function findings(request, declaration, tools) {
   if (request.tool === 'edit') {
-    const hit = editFinding(request);
+    const hit = editFinding(request) ?? scheduleFinding(request);
     return hit ? [hit] : [];
   }
   if (request.tool === 'connector') {
@@ -1353,6 +1571,10 @@ export function findings(request, declaration, tools) {
     for (const file of writtenFiles(command)) {
       const kind = fileKind(file);
       if (kind) add({ kind, target: path.basename(file) });
+    }
+    for (const { file, after, origin } of workflowWrites(command)) {
+      const hit = scheduleHit(file, after, origin);
+      if (hit) add(hit);
     }
     if (!command.words.length) continue;
     const head = command.words[0];
@@ -1415,6 +1637,8 @@ function remembered(tools) {
 // request: { tool: 'shell' | 'edit' | 'connector', cwd, role: 'orchestrator' | 'builder' | 'reviewer' | 'worker', canAsk,
 //            command,                          … shell
 //            file, after,                      … edit(after は書き換えたあとの全文。分からなければ省く)
+//            patch: { kind, after, added,      … edit のうち、Codex のパッチ(kind は add、update、delete。after は組み立てた全文、
+//                     movedTo },                 added は足した行、movedTo は移した先。workflow の判定だけが読む)
 //            name }                            … connector(ツールの名前)
 // 判定は 2 つに分かれる。
 //
@@ -1436,7 +1660,17 @@ export function decide(request, given) {
     const stop = procedure(request, declaration, tools);
     if (stop) return { decision: 'deny', kind: stop.kind, reason: stop.reason };
   }
-  const open = findings(request, declaration, tools).filter((finding) => !allowed(declaration, finding));
+  const found = findings(request, declaration, tools);
+  // 定期実行で動く workflow の追加は、既定でブロックする。プロジェクトが `rules` の `ci:schedule` を `ask` にすれば、下の確認に
+  // 回り、`allow` にすれば通る。足すかを確かめられない書き込みは、`ask` でもブロックして、読める形での書き直しを求める。
+  // 利用者も、読めない書き込みが定期実行を足すかは判断できないからである。
+  const cron = found.find((finding) => {
+    if (finding.kind !== 'schedule') return false;
+    const strength = strengthOf(readRules(declaration), 'schedule', finding.target);
+    return strength === 'deny' || (strength === 'ask' && Boolean(finding.unread));
+  });
+  if (cron) return { decision: 'deny', kind: 'schedule', reason: scheduleReason(request, cron) };
+  const open = found.filter((finding) => !allowed(declaration, finding));
   return open.length ? outward(request, open) : null;
 }
 
@@ -1469,20 +1703,89 @@ function outward(request, open) {
 
 
 const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
-const PATCH_FILE = /^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm;
+const PATCH_FILE = /^\*\*\* (Add|Update|Delete) File: (.+)$/;
 
 const roleFrom = (input) => roleOf({ agentId: input.agent_id, agentType: input.agent_id ? input.agent_type : undefined });
 
-// 書き換えたあとの全文。`dotagents.jsonc` の書き換えが、確認ルールを動かすかどうかを見るために使う。
+// 書き換えたあとの全文。`dotagents.jsonc` の書き換えが確認ルールを動かすかと、workflow の書き換えが定期実行を足すかを見るために使う。
 function afterOf(name, toolInput, file) {
   if (name === 'Write') return typeof toolInput.content === 'string' ? toolInput.content : undefined;
   if (name !== 'Edit' || typeof toolInput.old_string !== 'string' || typeof toolInput.new_string !== 'string') return undefined;
   try {
-    const current = fs.readFileSync(file, 'utf8');
+    const raw = fs.readFileSync(file, 'utf8');
+    // 改行が CRLF のファイルでは、LF で書かれた置き換える前の文字列が、そのままでは見つからない。見つからなければ、改行を LF に
+    // そろえた本文に当てる。そろえないと、置き換えが起きないものとして読み、書き換えを見落とす。
+    const current = raw.includes(toolInput.old_string) ? raw : raw.replaceAll('\r\n', '\n');
     return toolInput.replace_all ? current.split(toolInput.old_string).join(toolInput.new_string) : current.replace(toolInput.old_string, () => toolInput.new_string);
   } catch {
     return undefined;
   }
+}
+
+// Codex のパッチの、1 つのファイルを書き換える部分(lines)を、いまのファイルに当てて、書き換えたあとの全文を組み立てる。
+// 塊(@@ で区切る)ごとに、消す行と前後の行の並びを、前の塊より後ろから探して置き換える。並びが見つからないとき、行を足すだけで
+// 置く位置が決まらないとき、ファイルを読めないときは、分からないものとして返す。
+function patched(file, lines) {
+  let text;
+  try {
+    // パッチの行は改行を外して読むので、改行が CRLF のファイルも、行に分けてから当てる。
+    text = fs.readFileSync(file, 'utf8').split(/\r?\n/);
+  } catch {
+    return undefined;
+  }
+  let cursor = 0;
+  let old = [];
+  let fresh = [];
+  const apply = () => {
+    if (!old.length && !fresh.length) return true;
+    const at = old.length ? text.findIndex((_, index) => index >= cursor && old.every((line, k) => text[index + k] === line)) : -1;
+    if (at < 0) return false;
+    text.splice(at, old.length, ...fresh);
+    cursor = at + fresh.length;
+    old = [];
+    fresh = [];
+    return true;
+  };
+  for (const line of lines) {
+    if (line.startsWith('@@') || line.startsWith('*** ')) {
+      if (!apply()) return undefined;
+    } else if (line.startsWith('+')) {
+      fresh.push(line.slice(1));
+    } else if (line.startsWith('-')) {
+      old.push(line.slice(1));
+    } else {
+      old.push(line.slice(1));
+      fresh.push(line.slice(1));
+    }
+  }
+  return apply() ? text.join('\n') : undefined;
+}
+
+// Codex のパッチを、ファイルごとの書き込みに分ける。kind は add、update、delete。added は足した行、after は書き換えたあとの
+// 全文(Add File では足した行そのもの。Update File では組み立てた全文で、組み立てられなければ省く)。定期実行で動く workflow の
+// 判定だけが読む。確認ルールの書き換えの判定には渡さない(パッチでの書き換えは、これまでどおり、いつも確かめる)。
+// ファイルを移す指定(Move to)があれば、移した先を movedTo に入れる。パッチの形は Codex の資料による。実機では確かめていない。
+function patchWrites(text, cwd) {
+  const sections = [];
+  let section = null;
+  for (const line of String(text).split(/\r?\n/)) {
+    const head = PATCH_FILE.exec(line);
+    if (head) {
+      section = { kind: head[1].toLowerCase(), file: head[2].trim(), lines: [] };
+      sections.push(section);
+    } else if (/^\*\*\* (?:Begin|End) Patch/.test(line)) {
+      section = null;
+    } else if (section) {
+      section.lines.push(line);
+    }
+  }
+  return sections.map(({ kind, file, lines }) => {
+    if (kind === 'delete') return { file, patch: { kind } };
+    const added = lines.filter((line) => line.startsWith('+')).map((line) => line.slice(1)).join('\n');
+    const after = kind === 'add' ? added : patched(path.resolve(cwd, file), lines);
+    const movedTo = lines.map((line) => /^\*\*\* Move to: (.+)$/.exec(line)).find(Boolean)?.[1].trim();
+    return { file, patch: { kind, added, ...(after === undefined ? {} : { after }), ...(movedTo ? { movedTo } : {}) } };
+  });
 }
 
 // Codex は plugin でエージェントを運べない。個人の環境にインストールしたときは、エージェントの定義から導いた TOML を、
@@ -1514,7 +1817,7 @@ export function requests(host, input) {
   // 確かめる画面を出せるのは Claude Code だけである。Codex は ask を受け取ると、止めずに通してしまう。
   const base = { cwd, role, canAsk: host === 'claude' };
   if (host === 'codex' && name === 'apply_patch') {
-    return [...String(toolInput.command ?? '').matchAll(PATCH_FILE)].map(([, file]) => ({ ...base, tool: 'edit', file: file.trim() }));
+    return patchWrites(toolInput.command ?? '', cwd).map(({ file, patch }) => ({ ...base, tool: 'edit', file, patch }));
   }
   if (name === 'Bash' && typeof toolInput.command === 'string') {
     return [{ ...base, tool: 'shell', command: toolInput.command }];

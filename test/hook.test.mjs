@@ -162,3 +162,54 @@ test('dotagents を置いたリポジトリーの中では、個人の環境に�
   // 置いていないリポジトリーでは、これまでどおり動く。
   assert.equal(raw('claude', 'tool', { cwd: project(), tool_name: 'Bash', tool_input: { command: release } }).hookSpecificOutput.permissionDecision, 'ask');
 });
+
+test('定期実行で動く workflow の追加を、ホストごとの編集の道具から読んで止める', () => {
+  const cwd = project();
+  const dir = path.join(cwd, '.github', 'workflows');
+  fs.mkdirSync(dir, { recursive: true });
+  const plain = 'name: ci\non:\n  push:\njobs:\n  test:\n    runs-on: ubuntu-latest\n';
+  const nightly = 'name: nightly\non:\n  schedule:\n    - cron: "0 3 * * *"\njobs: {}\n';
+  fs.writeFileSync(path.join(dir, 'ci.yml'), plain);
+  const decision = (output) => output?.permissionDecision ?? null;
+  // Claude Code: 全文の書き込みと、1 か所の置き換え。
+  const written = run('claude', 'tool', { cwd, tool_name: 'Write', tool_input: { file_path: path.join(dir, 'nightly.yml'), content: nightly } });
+  assert.equal(decision(written), 'deny');
+  assert.match(written.permissionDecisionReason, /workflow_dispatch/);
+  assert.equal(decision(run('claude', 'tool', { cwd, tool_name: 'Edit', tool_input: { file_path: path.join(dir, 'ci.yml'), old_string: '  push:\n', new_string: '  push:\n  schedule:\n    - cron: "0 3 * * *"\n' } })), 'deny');
+  assert.equal(decision(run('claude', 'tool', { cwd, tool_name: 'Edit', tool_input: { file_path: path.join(dir, 'ci.yml'), old_string: 'ubuntu-latest', new_string: 'ubuntu-24.04' } })), null);
+  assert.equal(decision(run('claude', 'tool', { cwd, tool_name: 'Write', tool_input: { file_path: path.join(dir, 'check.yml'), content: plain } })), null);
+  assert.equal(decision(run('claude', 'tool', { cwd, tool_name: 'Bash', tool_input: { command: 'echo x >> .github/workflows/ci.yml' } })), 'deny');
+  assert.equal(decision(run('claude', 'tool', { cwd, tool_name: 'Bash', tool_input: { command: 'sed -n 1,3p .github/workflows/ci.yml' } })), null);
+  // Codex: パッチの中身を読む。
+  const patch = (body) => decision(run('codex', 'tool', { cwd, tool_name: 'apply_patch', tool_input: { command: `*** Begin Patch\n${body}\n*** End Patch` } }));
+  assert.equal(patch(`*** Add File: .github/workflows/nightly.yml\n${nightly.trimEnd().split('\n').map((line) => `+${line}`).join('\n')}`), 'deny');
+  assert.equal(patch(`*** Add File: .github/workflows/check.yml\n${plain.trimEnd().split('\n').map((line) => `+${line}`).join('\n')}`), null);
+  assert.equal(patch('*** Update File: .github/workflows/ci.yml\n@@\n on:\n   push:\n+  schedule:\n+    - cron: "0 3 * * *"\n jobs:'), 'deny');
+  assert.equal(patch('*** Update File: .github/workflows/ci.yml\n@@ jobs:\n-    runs-on: ubuntu-latest\n+    runs-on: ubuntu-24.04'), null);
+  // schedule という語を足しても、きっかけでなければ通す(全文を組み立てて読む)。
+  assert.equal(patch('*** Update File: .github/workflows/ci.yml\n@@\n jobs:\n-  test:\n+  schedule:\n     runs-on: ubuntu-latest'), null);
+  // 塊を当てられないときは、足した行に schedule という語があれば止める。
+  assert.equal(patch('*** Update File: .github/workflows/ci.yml\n@@\n-  no such line\n+  schedule:'), 'deny');
+  assert.equal(patch('*** Update File: .github/workflows/ci.yml\n@@\n-  no such line\n+  pull_request:'), null);
+  assert.equal(patch('*** Delete File: .github/workflows/ci.yml'), null);
+  // ファイルを移すパッチは、移した先で読む。
+  fs.mkdirSync(path.join(cwd, 'tmp'));
+  fs.writeFileSync(path.join(cwd, 'tmp', 'n.yml'), 'on:\n  push:\njobs: {}\n');
+  assert.equal(patch('*** Update File: tmp/n.yml\n*** Move to: .github/workflows/n.yml\n@@\n on:\n   push:\n+  schedule:\n+    - cron: "0 3 * * *"'), 'deny');
+  assert.equal(patch('*** Update File: tmp/n.yml\n*** Move to: .github/workflows/n.yml\n@@\n-jobs: {}\n+jobs:\n+  a: {}'), null);
+  assert.equal(patch('*** Update File: tmp/n.yml\n*** Move to: tmp/m.yml\n@@\n on:\n   push:\n+  schedule:\n+    - cron: "0 3 * * *"'), null);
+  // 改行が CRLF の workflow への、複数行の置き換えも読む。
+  fs.writeFileSync(path.join(dir, 'crlf.yml'), 'name: ci\r\non:\r\n  push:\r\n    branches: [main]\r\njobs: {}\r\n');
+  const crlf = (next) => decision(run('claude', 'tool', { cwd, tool_name: 'Edit', tool_input: { file_path: path.join(dir, 'crlf.yml'), old_string: '  push:\n    branches: [main]\n', new_string: next } }));
+  assert.equal(crlf('  push:\n    branches: [main]\n  schedule:\n    - cron: "0 3 * * *"\n'), 'deny');
+  assert.equal(crlf('  push:\n    branches: [main, develop]\n'), null);
+  // Codex のパッチも、改行が CRLF のファイルに当てて、全文を読む。schedule という語を足しても、きっかけでなければ通す。
+  assert.equal(patch('*** Update File: .github/workflows/crlf.yml\n@@\n-jobs: {}\n+jobs:\n+  schedule-report: {}'), null);
+  assert.equal(patch('*** Update File: .github/workflows/crlf.yml\n@@\n on:\n   push:\n     branches: [main]\n+  schedule:\n+    - cron: "0 3 * * *"'), 'deny');
+  // 1 つのパッチに複数のファイルがあれば、どれかで止める。
+  assert.equal(patch(`*** Update File: src/a.ts\n@@\n-a\n+b\n*** Add File: .github/workflows/nightly.yml\n${nightly.trimEnd().split('\n').map((line) => `+${line}`).join('\n')}`), 'deny');
+  // プロジェクトが認めていれば通す。
+  const allowed = project({ rules: { 'ci:schedule': { 'nightly.yml': 'allow' } } });
+  assert.equal(decision(run('claude', 'tool', { cwd: allowed, tool_name: 'Write', tool_input: { file_path: path.join(allowed, '.github', 'workflows', 'nightly.yml'), content: nightly } })), null);
+  assert.equal(decision(run('claude', 'tool', { cwd: allowed, tool_name: 'Write', tool_input: { file_path: path.join(allowed, '.github', 'workflows', 'weekly.yml'), content: nightly } })), 'deny');
+});

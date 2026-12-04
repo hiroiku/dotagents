@@ -435,3 +435,191 @@ test('本物の git で、デフォルトブランチと手元のリモートを
   git('remote', 'add', 'disk', path.join(cwd, '..', 'bare.git'));
   assert.deepEqual(ask('git push disk trunk'), []);
 });
+
+// ---------------------------------------------------------------- 定期実行で動く workflow
+
+const PLAIN = 'name: ci\non:\n  push:\njobs: {}\n';
+const NIGHTLY = 'name: nightly\non:\n  schedule:\n    - cron: "0 3 * * *"\njobs: {}\n';
+
+// ci.yml(定期実行なし)と nightly.yml(定期実行あり)を置いたプロジェクトを作る。
+function withWorkflows(declaration) {
+  const cwd = project(declaration);
+  fs.mkdirSync(path.join(cwd, '.github', 'workflows'), { recursive: true });
+  fs.writeFileSync(path.join(cwd, '.github', 'workflows', 'ci.yml'), PLAIN);
+  fs.writeFileSync(path.join(cwd, '.github', 'workflows', 'nightly.yml'), NIGHTLY);
+  return cwd;
+}
+const write = (cwd, file, after, extra = {}) => decide({ tool: 'edit', file, ...(after === undefined ? {} : { after }), cwd, role: 'orchestrator', canAsk: true, ...extra }, tools);
+const shell = (cwd, command, extra = {}) => decide({ tool: 'shell', command, cwd, role: 'orchestrator', canAsk: true, ...extra }, tools);
+
+test('workflow に定期実行を足す書き込みを、既定でブロックして、きっかけの替えと、認めるときに書く行を返す', () => {
+  const cwd = withWorkflows();
+  const added = write(cwd, '.github/workflows/weekly.yml', NIGHTLY);
+  assert.equal(added.decision, 'deny');
+  assert.equal(added.kind, 'schedule');
+  assert.match(added.reason, /weekly\.yml/);
+  assert.match(added.reason, /workflow_dispatch/);
+  assert.match(added.reason, /"ci:schedule": \{ "weekly\.yml": "allow" \}/);
+  // いまある workflow に、定期実行を足す書き換えも止める。確かめる画面の無いホストでも同じである。
+  assert.equal(write(cwd, '.github/workflows/ci.yml', PLAIN.replace('  push:\n', '  push:\n  schedule:\n    - cron: "0 3 * * *"\n')).kind, 'schedule');
+  assert.equal(write(cwd, path.join(cwd, '.github', 'workflows', 'ci.yml'), 'on: [push, schedule]\n', { canAsk: false }).decision, 'deny');
+  // 定期実行を足さない書き込みと、すでに定期実行で動いている workflow の書き換えは通す。
+  assert.equal(write(cwd, '.github/workflows/ci.yml', PLAIN.replace('ci', 'check')), null);
+  assert.equal(write(cwd, '.github/workflows/new.yml', PLAIN), null);
+  assert.equal(write(cwd, '.github/workflows/nightly.yml', NIGHTLY.replace('0 3', '0 4')), null);
+  assert.equal(write(cwd, '.github/workflows/nightly.yml'), null);
+  // workflow として読まれない場所は見ない。
+  for (const file of ['.github/dependabot.yml', 'docs/workflows/nightly.yml', '.github/workflows/sub/nightly.yml', '.github/workflows/README.md']) assert.equal(write(cwd, file, NIGHTLY), null, file);
+  // ビルダーには、設定ファイルに書く行ではなく、報告に書くことを返す。
+  const builder = write(cwd, '.github/workflows/weekly.yml', NIGHTLY, { role: 'builder' });
+  assert.equal(builder.decision, 'deny');
+  assert.match(builder.reason, /報告に書いてください/);
+  assert.doesNotMatch(builder.reason, /rules に/);
+});
+
+test('workflow への書き込みの中身か、きっかけを読めないときは、止める側に倒して、書き直し方を返す', () => {
+  const cwd = withWorkflows();
+  const unread = write(cwd, '.github/workflows/ci.yml');
+  assert.equal(unread.kind, 'schedule');
+  assert.match(unread.reason, /中身を hook が読めず/);
+  assert.match(unread.reason, /ファイルを編集するツール/);
+  const unclear = write(cwd, '.github/workflows/ci.yml', 'x-t: &t\n  schedule:\n    - cron: x\non: *t\n');
+  assert.equal(unclear.kind, 'schedule');
+  assert.match(unclear.reason, /きっかけ\(`on`\)を hook が読めず/);
+  // Codex のパッチ。全文を組み立てられなくても、足した行に schedule という語が無ければ通す。
+  assert.equal(write(cwd, '.github/workflows/ci.yml', undefined, { patch: { kind: 'update', added: 'name: check' } }), null);
+  assert.equal(write(cwd, '.github/workflows/ci.yml', undefined, { patch: { kind: 'update', added: '  schedule:' } }).kind, 'schedule');
+  assert.equal(write(cwd, '.github/workflows/ci.yml', undefined, { patch: { kind: 'update', added: '  schedule:', after: PLAIN.replace('jobs: {}', 'jobs:\n  schedule:\n    runs-on: x') } }), null);
+  assert.equal(write(cwd, '.github/workflows/weekly.yml', undefined, { patch: { kind: 'add', added: NIGHTLY, after: NIGHTLY } }).kind, 'schedule');
+  assert.equal(write(cwd, '.github/workflows/ci.yml', undefined, { patch: { kind: 'delete' } }), null);
+  // ファイルを移すパッチは、移した先で読む。workflow の名前を変えるだけの移動は、足す書き込みではない。
+  assert.equal(write(cwd, 'tmp/n.yml', undefined, { patch: { kind: 'update', added: '', after: NIGHTLY, movedTo: '.github/workflows/n.yml' } }).kind, 'schedule');
+  assert.match(write(cwd, 'tmp/n.yml', undefined, { patch: { kind: 'update', added: '', movedTo: '.github/workflows/n.yml' } }).reason, /中身を hook が読めず/);
+  assert.equal(write(cwd, 'tmp/n.yml', undefined, { patch: { kind: 'update', added: '', after: PLAIN, movedTo: '.github/workflows/n.yml' } }), null);
+  assert.equal(write(cwd, '.github/workflows/nightly.yml', undefined, { patch: { kind: 'update', added: '', after: NIGHTLY, movedTo: '.github/workflows/night.yml' } }), null);
+  assert.equal(write(cwd, '.github/workflows/ci.yml', undefined, { patch: { kind: 'update', added: '  schedule:', movedTo: 'tmp/ci.yml' } }), null);
+});
+
+test('きっかけを読めない workflow と、BOM の付いた workflow でも、定期実行を足さない書き換えは通す', () => {
+  const cwd = withWorkflows();
+  const alias = 'x-t: &t\n  schedule:\n    - cron: "0 3 * * *"\non: *t\njobs:\n  a:\n    runs-on: ubuntu-22.04\n';
+  fs.writeFileSync(path.join(cwd, '.github', 'workflows', 'alias.yml'), alias);
+  // 別名で書いた定期実行は読めない。schedule という語のある行が変わらない書き換えは、足す書き込みではない。
+  assert.equal(write(cwd, '.github/workflows/alias.yml', alias.replace('22.04', '24.04')), null);
+  assert.equal(write(cwd, '.github/workflows/alias.yml', alias.replace('0 3', '0 4')), null);
+  assert.equal(write(cwd, '.github/workflows/alias.yml').kind, 'schedule');
+  // 別名の先に schedule を足す書き換えは、きっかけを読めないので止める。
+  const quiet = 'x-t: &t\n  push:\non: *t\njobs:\n  schedule-check:\n    runs-on: ubuntu-22.04\n';
+  fs.writeFileSync(path.join(cwd, '.github', 'workflows', 'quiet.yml'), quiet);
+  assert.equal(write(cwd, '.github/workflows/quiet.yml', quiet.replace('22.04', '24.04')), null);
+  const grown = write(cwd, '.github/workflows/quiet.yml', quiet.replace('  push:\n', '  push:\n  schedule:\n    - cron: "0 3 * * *"\n'));
+  assert.equal(grown.kind, 'schedule');
+  assert.match(grown.reason, /きっかけ\(`on`\)を hook が読めず/);
+  fs.writeFileSync(path.join(cwd, '.github', 'workflows', 'bom.yml'), `\uFEFF${NIGHTLY}`);
+  assert.equal(write(cwd, '.github/workflows/bom.yml', `\uFEFF${NIGHTLY.replace('0 3', '0 4')}`), null);
+  assert.equal(write(cwd, '.github/workflows/weekly.yml', `\uFEFF${NIGHTLY}`).kind, 'schedule');
+  assert.equal(write(cwd, '.github/workflows/check.yml', `\uFEFF${PLAIN}`), null);
+});
+
+test('ci:schedule の強さと対象で、止め方を変える', () => {
+  assert.equal(write(withWorkflows({ rules: { 'ci:schedule': 'allow' } }), '.github/workflows/weekly.yml', NIGHTLY), null);
+  const asking = withWorkflows({ rules: { 'ci:schedule': 'ask' } });
+  const asked = write(asking, '.github/workflows/weekly.yml', NIGHTLY);
+  assert.equal(asked.decision, 'ask');
+  assert.deepEqual(asked.findings, [{ kind: 'schedule', target: 'weekly.yml' }]);
+  assert.match(asked.reason, /定期実行で動く workflow の追加\(weekly\.yml\)/);
+  assert.match(asked.reason, /"ci:schedule": \{ "weekly\.yml": "allow" \}/);
+  // 確認にしても、ビルダーからの追加はブロックする。
+  assert.equal(write(asking, '.github/workflows/weekly.yml', NIGHTLY, { role: 'builder' }).decision, 'deny');
+  // 対象は workflow のファイル名である。
+  const table = withWorkflows({ rules: { 'ci:schedule': { 'weekly.yml': 'allow', 'report-*.yml': 'ask' } } });
+  assert.equal(write(table, '.github/workflows/weekly.yml', NIGHTLY), null);
+  assert.equal(write(table, '.github/workflows/report-a.yml', NIGHTLY).decision, 'ask');
+  assert.equal(write(table, '.github/workflows/other.yml', NIGHTLY).decision, 'deny');
+  // 古い delegated からは読まない。書けない強さは読まず、既定のまま止める。
+  assert.equal(write(withWorkflows({ delegated: ['schedule'] }), '.github/workflows/weekly.yml', NIGHTLY).decision, 'deny');
+  assert.equal(write(withWorkflows({ rules: { 'ci:schedule': 'tell' } }), '.github/workflows/weekly.yml', NIGHTLY).decision, 'deny');
+  assert.deepEqual(readRules({ rules: { 'ci:schedule': 'tell' } }).ignored, ['"ci:schedule": "tell"']);
+  assert.equal(strengthOf(readRules({ delegated: ['schedule'] }), 'schedule', 'weekly.yml'), 'deny');
+});
+
+test('シェルのコマンドでの workflow への書き込みは、中身を読めないので止め、読むだけの使い方は通す', () => {
+  const cwd = withWorkflows();
+  const stopped = [
+    'echo x > .github/workflows/ci.yml',
+    "cat > .github/workflows/weekly.yml <<'EOF'\non:\n  schedule:\n    - cron: x\nEOF",
+    'echo x >> .github/workflows/ci.yml',
+    'sed -i "" s/a/b/ .github/workflows/ci.yml',
+    'sed -i.bak -e s/a/b/ .github/workflows/ci.yml',
+    'sed -Ei s/a/b/ .github/workflows/*.yml',
+    'gsed -i s/a/b/ .github/workflows/ci.yml',
+    'perl -pi -e s/a/b/ .github/workflows/ci.yml',
+    "yq -i '.on.schedule = []' .github/workflows/ci.yml",
+    'cd .github/workflows && echo x | tee ci.yml',
+    // 写す元を読めない cp と mv。
+    'cp /nonexistent/x.yml .github/workflows/',
+    'cp /nonexistent/x.yml .github/workflows/weekly.yml',
+    'cp -t .github/workflows /nonexistent/x.yml',
+    'mv /nonexistent/x.yml .github/workflows/weekly.yaml',
+    'ln -s ../../nightly.yml .github/workflows/weekly.yml',
+    'dd if=/tmp/x of=.github/workflows/ci.yml',
+    "sh -c 'echo x > .github/workflows/ci.yml'",
+  ];
+  for (const command of stopped) {
+    const result = shell(cwd, command);
+    assert.equal(result?.decision, 'deny', command);
+    assert.equal(result.kind, 'schedule', command);
+    assert.match(result.reason, /ファイルを編集するツール/, command);
+  }
+  const passed = [
+    'cat .github/workflows/ci.yml',
+    'sed -n 1,5p .github/workflows/ci.yml',
+    'wc -l < .github/workflows/ci.yml',
+    'grep schedule .github/workflows/ci.yml > /tmp/out.txt',
+    'cp .github/workflows/ci.yml /tmp/copy.yml',
+    'rm .github/workflows/ci.yml',
+    'git mv .github/workflows/ci.yml .github/workflows/check.yml',
+    'yq .on .github/workflows/ci.yml',
+    'perl -mstrict -ne print .github/workflows/ci.yml',
+    'ed -s .github/workflows/ci.yml',
+    'patch --dry-run -p1 .github/workflows/ci.yml',
+    // 写す元を読める cp と mv は、その中身で判定する。名前を変えるだけの mv は、定期実行があっても足す書き込みではない。
+    'mv .github/workflows/ci.yml .github/workflows/check.yml',
+    'cp .github/workflows/ci.yml .github/workflows/ci-copy.yml',
+    'cp .github/workflows/ci.yml .github/workflows/nightly.yml',
+    'mv .github/workflows/nightly.yml .github/workflows/night.yml',
+    'cd .github/workflows && cp ci.yml check.yml',
+    // すでに定期実行で動いている workflow への書き込みは、足す書き込みではない。
+    'echo x > .github/workflows/nightly.yml',
+    'echo x > .github/dependabot.yml',
+    'npm test',
+  ];
+  for (const command of passed) assert.equal(shell(cwd, command), null, command);
+  // 定期実行のある workflow を、新しい名前で写すのは、定期実行で動く workflow の追加である。
+  const copied = shell(cwd, 'cp .github/workflows/nightly.yml .github/workflows/weekly.yml');
+  assert.equal(copied.kind, 'schedule');
+  assert.match(copied.reason, /workflow_dispatch/);
+  // 確認済みフラグでは通らない。通すのは、設定ファイルの行である。
+  assert.equal(shell(cwd, `${CONFIRMED}=1 echo x > .github/workflows/ci.yml`, { canAsk: false }).decision, 'deny');
+  assert.equal(shell(withWorkflows({ rules: { 'ci:schedule': 'allow' } }), 'echo x > .github/workflows/ci.yml'), null);
+  // 確認にしたプロジェクトでも、中身を読めない書き込みはブロックして、読める形での書き直しだけを求める。
+  // 認める行を案内すると、その workflow への定期実行の追加そのものを認めることになる。
+  const asking = withWorkflows({ rules: { 'ci:schedule': 'ask' } });
+  for (const extra of [{}, { canAsk: false }, { role: 'builder' }]) {
+    const unread = shell(asking, 'echo x > .github/workflows/ci.yml', extra);
+    assert.equal(unread.decision, 'deny');
+    assert.match(unread.reason, /ファイルを編集するツール/);
+    assert.doesNotMatch(unread.reason, /rules に|報告に書いて/);
+  }
+  assert.equal(shell(asking, `${CONFIRMED}=1 echo x > .github/workflows/ci.yml`, { canAsk: false }).decision, 'deny');
+  // 中身を読める書き込みは、ほかの外部に影響する操作と同じ流れで確かめる。
+  const asked = shell(asking, 'cp .github/workflows/nightly.yml .github/workflows/weekly.yml');
+  assert.equal(asked.decision, 'ask');
+  assert.deepEqual(asked.findings, [{ kind: 'schedule', target: 'weekly.yml' }]);
+  assert.equal(shell(asking, `${CONFIRMED}=1 cp .github/workflows/nightly.yml .github/workflows/weekly.yml`, { canAsk: false }), null);
+  // シェルが名前を広げる書き込み先は、どの workflow にも当たりうるので、表の中でいちばん厳しい強さで読む。
+  const wide = 'sed -i s/a/b/ .github/workflows/*.yml';
+  assert.equal(shell(withWorkflows({ rules: { 'ci:schedule': { '*.yml': 'allow', 'deploy.yml': 'deny' } } }), wide).decision, 'deny');
+  assert.equal(shell(withWorkflows({ rules: { 'ci:schedule': { '*': 'allow' } } }), wide), null);
+  assert.doesNotMatch(shell(cwd, wide).reason, /\(\*/);
+});
