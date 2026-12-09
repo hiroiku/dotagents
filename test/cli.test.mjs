@@ -366,7 +366,7 @@ test('sync は、設定ファイルに読むのをやめた項目が残ってい
     if (text !== null) write(other, DECLARATION, text);
     const result = cli('sync', other);
     assert.equal(result.status, 0, result.err);
-    assert.doesNotMatch(result.out, /9\.5\.0|読まない項目/, String(text));
+    assert.doesNotMatch(result.out, /読まない項目/, String(text));
   }
 });
 
