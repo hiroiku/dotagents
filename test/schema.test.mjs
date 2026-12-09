@@ -4,9 +4,9 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { SCHEMA_REF } from '../cli/project.mjs';
-import { CHECK_STAGES, KEYS } from '../plugin/src/declaration.mjs';
+import { CHECK_STAGES, KEYS, REMOVED } from '../plugin/src/declaration.mjs';
 import { parseJsonc } from '../plugin/src/jsonc.mjs';
-import { DELEGABLE, RULES } from '../plugin/src/rules.mjs';
+import { RULES } from '../plugin/src/rules.mjs';
 import { PLACED_DIR } from '../plugin/src/root.mjs';
 
 const read = (path) => fs.readFileSync(fileURLToPath(new URL(`../${path}`, import.meta.url)), 'utf8');
@@ -65,19 +65,30 @@ test('schema は JSON Schema として読める形で、項目に日本語の説
 test('schema の項目は、ハーネスが読む項目と一致する', () => {
   assert.deepEqual(Object.keys(schema.properties).sort(), [...KEYS].sort());
   assert.deepEqual(Object.keys(schema.properties.checks.properties).sort(), [...CHECK_STAGES].sort());
-  // 知らない項目は、書き間違いとして示す。もう読まれない style と outward も、ここで示される。
+  // 知らない項目は、書き間違いとして示す。もう読まれない style と outward、10.0.0 で読むのをやめた項目も、ここで示される。
   assert.equal(schema.additionalProperties, false);
   assert.equal(schema.properties.checks.additionalProperties, false);
 });
 
-// decisions は 9.1.0 で非推奨にした(10.0.0 で読まなくなる)。非推奨なのは decisions だけで、読む項目は変えない。
-test('schema は、decisions だけを非推奨と示し、AGENTS.md か ARCHITECTURE.md へ移すことを書く', () => {
-  assert.equal(schema.properties.decisions.deprecated, true);
-  assert.match(schema.properties.decisions.description, /AGENTS\.md/);
-  assert.match(schema.properties.decisions.description, /ARCHITECTURE\.md/);
-  assert.match(schema.properties.decisions.description, /10\.0\.0/);
-  for (const [name, node] of Object.entries(schema.properties)) if (name !== 'decisions') assert.equal(node.deprecated, undefined, name);
-  assert.deepEqual(errors(schema, { decisions: ['a'] }), []);
+// 読むのをやめた項目は、schema から消す。残しておくと、エディターが補完に出し、書けるものに見える。
+test('schema は、10.0.0 で読むのをやめた項目を持たず、書いてあれば誤りとして示し、書き直す先を先頭の説明に書く', () => {
+  assert.deepEqual(Object.keys(REMOVED).sort(), ['allowAiAttribution', 'decisions', 'delegated', 'protected']);
+  for (const key of Object.keys(REMOVED)) {
+    assert.equal(schema.properties[key], undefined, key);
+    assert.ok(schema.description.includes(`\`${key}\``), key);
+  }
+  for (const value of [{ protected: ['staging'] }, { delegated: ['push:develop'] }, { allowAiAttribution: true }, { decisions: ['a'] }]) {
+    assert.deepEqual(errors(schema, value), [`$.${Object.keys(value)[0]}: 知らない項目`], JSON.stringify(value));
+  }
+  assert.match(schema.description, /10\.0\.0 から読まない `protected`、`delegated`、`allowAiAttribution` は `rules` に、`decisions` は AGENTS\.md か `ARCHITECTURE\.md` に書き直してください。/);
+  // 非推奨と示す項目は無い。読む項目か、読まない項目かの、どちらかである。
+  for (const [name, node] of Object.entries(schema.properties)) assert.equal(node.deprecated, undefined, name);
+  // 読む項目の説明は、読まない項目に触れない。
+  const mentions = [];
+  walk({ ...schema, description: '' }, '$', (node, where) => {
+    if (Object.keys(REMOVED).some((key) => (node.description ?? '').includes(`\`${key}\``))) mentions.push(where);
+  });
+  assert.deepEqual(mentions, []);
 });
 
 // 決まりの名前と、決まりごとに書ける強さは、rules.mjs の RULES が正である。schema が同じものを示すことを守る。
@@ -110,14 +121,6 @@ test('schema の rules は、ハーネスが読む決まりと、決まりごと
   for (const name of ['git:rewrite', 'github:bypass-protection', 'agent:edit-rules']) assert.deepEqual(RULES[name].strengths, ['ask'], name);
 });
 
-test('schema が列挙する任せられる種類は、guard が任せられる種類と一致する', () => {
-  const pattern = schema.properties.delegated.items.pattern;
-  const listed = pattern.match(/^\^\(([^)]+)\)/)[1].split('|');
-  assert.deepEqual([...listed].sort(), [...DELEGABLE].sort());
-  for (const ok of ['push', 'push:develop', 'merge:main', 'release:v*', ...DELEGABLE]) assert.equal(new RegExp(pattern).test(ok), true, ok);
-  for (const bad of ['rewrite', 'bypass', 'policy', 'pushes', 'push:', 'tag ', '', 'Push']) assert.equal(new RegExp(pattern).test(bad), false, bad);
-});
-
 // 例は標準の相対パス(sync が書く)で書き、個人の環境だけで使うときの URL は、README の 1 か所にだけ書く。
 test('README の設定ファイルの例は、schema を通り、先頭に $schema の行がある', () => {
   for (const file of ['README.md', 'docs/README.ja.md']) {
@@ -135,18 +138,16 @@ test('README の設定ファイルの例は、schema を通り、先頭に $sche
 
 test('schema は、正しい設定を通し、書き間違いを示す', () => {
   assert.deepEqual(errors(schema, {}), []);
-  assert.deepEqual(errors(schema, { $schema: URL_OF_SCHEMA, protected: ['staging'], delegated: ['push:develop'], checks: { push: 'npm run check' }, allowAiAttribution: false, decisions: ['a'] }), []);
+  assert.deepEqual(errors(schema, { $schema: URL_OF_SCHEMA, checks: { push: 'npm run check' } }), []);
   assert.deepEqual(errors(schema, { rules: { 'git:push': { develop: 'allow', staging: 'ask' }, 'git:rewrite': { staging: 'ask' }, 'github:merge-pr': 'allow', 'github:run-workflow': { 'deploy.yml': 'allow' }, 'agent:credit-ai': 'allow', 'check:run-in-subagent': { push: 'deny' }, 'git:update-by-merge': 'deny' } }), []);
   for (const value of ['deny', 'ask', 'allow', { 'nightly.yml': 'allow', '*': 'deny' }]) assert.deepEqual(errors(schema, { rules: { 'ci:add-schedule': value } }), [], JSON.stringify(value));
   for (const value of ['tell', { 'nightly.yml': 'tell' }, { '': 'allow' }, ['nightly.yml']]) assert.ok(errors(schema, { rules: { 'ci:add-schedule': value } }).length > 0, JSON.stringify(value));
-  // 古い delegated には、後から足した決まりを書けない。
-  assert.ok(errors(schema, { delegated: ['schedule'] }).length > 0);
   // 知らない決まり、その決まりに書けない強さ、対象を書けない決まりへの表は、書き間違いとして示す。
   for (const rules of [{ 'git:psuh': 'ask' }, { push: 'allow' }, { 'git:push': 'deny' }, { 'git:push': 'tell' }, { 'git:push': { develop: 'deny' } }, { 'git:rewrite': 'allow' }, { 'git:rewrite': { staging: 'allow' } }, { 'github:bypass-protection': 'allow' }, { 'agent:edit-rules': 'allow' }, { 'agent:credit-ai': 'ask' }, { 'agent:credit-ai': { main: 'allow' } }, { 'git:update-by-merge': 'allow' }, { 'check:run-in-subagent': { commit: 'deny' } }, { 'check:run-in-subagent': 'allow' }, { 'git:push': ['develop'] }, { 'git:push': { '': 'allow' } }]) {
     assert.ok(errors(schema, { rules }).length > 0, JSON.stringify(rules));
   }
   assert.ok(errors(schema, { rules: ['git:push'] }).length > 0);
-  for (const bad of [{ style: { git: 'trunk' } }, { outward: ['x'] }, { delegate: [] }, { protected: 'main' }, { delegated: ['rewrite'] }, { checks: { deploy: 'x' } }, { checks: { push: 1 } }, { allowAiAttribution: 'false' }, { decisions: [1] }]) {
+  for (const bad of [{ style: { git: 'trunk' } }, { outward: ['x'] }, { delegate: [] }, { checks: { deploy: 'x' } }, { checks: { push: 1 } }]) {
     assert.ok(errors(schema, bad).length > 0, JSON.stringify(bad));
   }
 });

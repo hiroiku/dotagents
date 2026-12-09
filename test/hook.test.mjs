@@ -36,11 +36,11 @@ test('dotagents.jsonc の無いリポジトリーでも、Claude Code のどの�
 });
 
 test('セッションの開始ではメインのセッションの既定のルールを、サブエージェントの開始ではそのサブエージェントの文を返す', () => {
-  const cwd = project({ decisions: ['決定 A'] });
+  const cwd = project({ checks: { push: 'make check-a' } });
   const orchestrator = run('claude', 'session', { cwd, hook_event_name: 'SessionStart', source: 'startup' });
   assert.equal(orchestrator.hookEventName, 'SessionStart');
   assert.match(orchestrator.additionalContext, /## 進行/);
-  assert.match(orchestrator.additionalContext, /決定 A/);
+  assert.match(orchestrator.additionalContext, /push: `make check-a`/);
   const builder = run('claude', 'subagent', { cwd, hook_event_name: 'SubagentStart', agent_id: 'a1', agent_type: 'dotagents:builder' });
   assert.equal(builder.hookEventName, 'SubagentStart');
   assert.doesNotMatch(builder.additionalContext, /## 進行/);
@@ -101,10 +101,10 @@ test('サブエージェントの外部に影響する操作と、オーケス�
 });
 
 test('編集の道具は、dotagents.jsonc と指示ファイルのときだけ確かめる', () => {
-  const cwd = project({ delegated: ['push:develop'], decisions: ['a'] });
+  const cwd = project({ $schema: 'a.json', rules: { 'git:push': { develop: 'allow' } } });
   const file = path.join(cwd, '.agents', 'dotagents.jsonc');
-  assert.equal(run('claude', 'tool', { cwd, tool_name: 'Edit', tool_input: { file_path: file, old_string: '"a"', new_string: '"a","b"' } }), null);
-  assert.equal(run('claude', 'tool', { cwd, tool_name: 'Edit', tool_input: { file_path: file, old_string: 'push:develop', new_string: 'push' } }).permissionDecision, 'ask');
+  assert.equal(run('claude', 'tool', { cwd, tool_name: 'Edit', tool_input: { file_path: file, old_string: '"a.json"', new_string: '"b.json"' } }), null);
+  assert.equal(run('claude', 'tool', { cwd, tool_name: 'Edit', tool_input: { file_path: file, old_string: 'develop', new_string: '*' } }).permissionDecision, 'ask');
   assert.equal(run('claude', 'tool', { cwd, tool_name: 'Write', tool_input: { file_path: file, content: '{}' } }).permissionDecision, 'ask');
   assert.equal(run('claude', 'tool', { cwd, tool_name: 'Write', tool_input: { file_path: path.join(cwd, 'CLAUDE.md'), content: 'x' } }).permissionDecision, 'ask');
   assert.equal(run('claude', 'tool', { cwd, tool_name: 'Write', tool_input: { file_path: path.join(cwd, 'src.ts'), content: 'x' } }), null);

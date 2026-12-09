@@ -29,7 +29,7 @@ test('入口だけを置いた場所でも、src/ から直接動かすときと
   for (const part of ['dotagents.mjs', 'agents', 'schema']) fs.cpSync(path.join(PLUGIN, part), path.join(dir, part), { recursive: true });
   const bundled = await import(pathToFileURL(path.join(dir, 'dotagents.mjs')).href);
   const same = (text) => text.replaceAll(dir, PLUGIN);
-  const cwd = project({ decisions: ['決定 A'], checks: { edit: 'lint {file}', push: 'npm test', release: 'npm run e2e' }, delegated: ['tag'] });
+  const cwd = project({ checks: { edit: 'lint {file}', push: 'npm test', release: 'npm run e2e' }, rules: { 'git:push-tag': 'allow', 'git:psuh': 'allow' }, delegated: ['tag'] });
   let compared = 0;
   for (const role of ['orchestrator', 'builder', 'reviewer', 'worker']) {
     for (const host of ['claude', 'codex', 'antigravity']) {

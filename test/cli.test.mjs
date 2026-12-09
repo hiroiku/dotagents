@@ -51,7 +51,7 @@ const OWN = {
   '.claude/settings.json': `{\n\t"permissions": {\n\t\t"ask": ["Bash(npm publish)"]\n\t},\n\t"enabledPlugins": {\n\t\t"other@market": true\n\t},\n\t"hooks": {\n\t\t"PreToolUse": [${JSON.stringify(OWN_CLAUDE_HOOK)}],\n\t\t"Stop": [{ "hooks": [{ "type": "command", "command": "./notify.sh" }] }]\n\t}\n}\n`,
   '.codex/hooks.json': '{\n  "hooks": {\n    "PreToolUse": [\n      { "matcher": "^Bash$", "hooks": [{ "type": "command", "command": "./lint.sh" }] }\n    ]\n  }\n}\n',
   '.agents/hooks.json': '{\n    "team-lint": {\n        "PostToolUse": [{ "matcher": "run_command", "hooks": [{ "type": "command", "command": "./lint.sh" }] }]\n    }\n}\n',
-  '.agents/dotagents.jsonc': '{ "decisions": ["決定 A"] }\n',
+  '.agents/dotagents.jsonc': '{ "checks": { "push": "make check" } }\n',
 };
 
 test('sync は、無ければ置き、入口の設定に dotagents の項目だけを足し、ほかの項目と書式を保つ', () => {
@@ -303,11 +303,11 @@ test('sync は、設定ファイルの $schema を置いた本体の schema に�
 
   const cases = [
     // 無いときは、最初の項目の前に、同じ字下げで足す。
-    ['{\n    // 決定\n    "decisions": ["a"], // 行末の注釈\n}\n', `{\n    // 決定\n    "$schema": "${RELATIVE}",\n    "decisions": ["a"], // 行末の注釈\n}\n`],
+    ['{\n    // チェック\n    "checks": { "push": "a" }, // 行末の注釈\n}\n', `{\n    // チェック\n    "$schema": "${RELATIVE}",\n    "checks": { "push": "a" }, // 行末の注釈\n}\n`],
     // このリポジトリーの schema の URL は、その 1 行の値だけを書き換える。
-    ['{\n\t/* 先頭 */\n\t"$schema": "https://raw.githubusercontent.com/hiroiku/dotagents/master/plugin/schema/dotagents.schema.json",\n\t"protected": ["staging"]\n}\n', `{\n\t/* 先頭 */\n\t"$schema": "${RELATIVE}",\n\t"protected": ["staging"]\n}\n`],
+    ['{\n\t/* 先頭 */\n\t"$schema": "https://raw.githubusercontent.com/hiroiku/dotagents/master/plugin/schema/dotagents.schema.json",\n\t"rules": { "git:push": { "staging": "ask" } }\n}\n', `{\n\t/* 先頭 */\n\t"$schema": "${RELATIVE}",\n\t"rules": { "git:push": { "staging": "ask" } }\n}\n`],
     // ほかを指していれば変えない。
-    ['{ "$schema": "https://example.com/my.schema.json", "decisions": [] }\n', null],
+    ['{ "$schema": "https://example.com/my.schema.json", "checks": {} }\n', null],
   ];
   for (const [before, after] of cases) {
     const root = repo();
@@ -329,33 +329,44 @@ test('sync は、設定ファイルの $schema を置いた本体の schema に�
   }
 });
 
-// decisions は 9.1.0 で非推奨(10.0.0 で読まなくなる)。AGENTS.md と ARCHITECTURE.md は利用者の文書なので、sync は案内だけを出し、書き換えない。
-test('sync は、設定ファイルに decisions が残っていれば、AGENTS.md か ARCHITECTURE.md に貼れる形で移す案内を出し、AGENTS.md を書き換えない', () => {
+// 10.0.0 で読むのをやめた項目。設定ファイルの項目は利用者が書くものなので、sync は書き直す先の案内だけを出し、項目を書き換えない。
+test('sync は、設定ファイルに読むのをやめた項目が残っていれば、書き直す先の案内を出し、その項目を書き換えない', () => {
+  const DECLARATION = '.agents/dotagents.jsonc';
   const root = repo();
   const agents = '# 既存の指示\n\n- 既存の決めごと\n';
   write(root, 'AGENTS.md', agents);
-  write(root, '.agents/dotagents.jsonc', '{ // 注釈\n  "decisions": ["決定 A。理由 A。", "決定 B\\n続き", "", 1],\n}\n');
+  write(root, DECLARATION, '{ // 注釈\n  "protected": ["staging"],\n  "delegated": ["push:develop", "tag"],\n  "allowAiAttribution": true,\n  "decisions": ["決定 A。理由 A。"],\n}\n');
+  const kept = ['  "protected": ["staging"],', '  "delegated": ["push:develop", "tag"],', '  "allowAiAttribution": true,', '  "decisions": ["決定 A。理由 A。"],'];
   for (const times of [1, 2]) {
     const result = cli('sync', root);
     assert.equal(result.status, 0, result.err);
-    assert.match(result.out, /decisions は非推奨です。[^\n]*10\.0\.0 で読まれなくなります。[^\n]*AGENTS\.md に[^\n]*ARCHITECTURE\.md に書いてください。/, `${times} 回目`);
-    assert.ok(result.out.includes('\n## 決定事項\n\n- 決定 A。理由 A。\n- 決定 B\n  続き\n'), `${times} 回目\n${result.out}`);
+    assert.match(result.out, /\n設定ファイル\(\.agents\/dotagents\.jsonc\)に、10\.0\.0 から読まない項目が残っています。書いてあった指定は働かず、既定の動作になります。項目ごとに次の先へ書き直して、その項目を消してください。sync は、これらの項目を書き換えません。\n\n- `protected`: /, `${times} 回目`);
+    for (const line of ['- `protected`: `rules` の `"git:push": { "<ブランチ>": "ask" }`', '- `delegated`: `rules` に、決まりごとの `allow`(例: `push:develop` は `"git:push": { "develop": "allow" }`、`tag` は `"git:push-tag": "allow"`)', '- `allowAiAttribution`: `rules` の `"agent:credit-ai": "allow"`', '- `decisions`: AGENTS.md(作業の手順)か `ARCHITECTURE.md`(技術の選定、構成、配置、不変条件)']) {
+      assert.ok(result.out.includes(`\n${line}\n`), `${times} 回目: ${line}\n${result.out}`);
+    }
+    // protected は、読まないと確認が外れる向きに変わるので、そのことを書く。
+    assert.ok(result.out.includes('\n`protected` に書いたブランチは、共有ブランチとして扱われず、そこへの push は確認されません。\n'), `${times} 回目`);
+    for (const line of kept) assert.ok(read(root, DECLARATION).split('\n').includes(line), line);
     assert.equal(read(root, 'AGENTS.md'), agents);
   }
   // 変えるファイルが無いときも出す。
-  assert.match(cli('sync', root).out, /変えるファイルはありません[\s\S]*## 決定事項/);
+  assert.match(cli('sync', root).out, /変えるファイルはありません[\s\S]*10\.0\.0 から読まない項目が残っています/);
+  // 残っている項目だけを並べる。値が空でも、残っていれば並べる。protected が無ければ、確認が外れる話は書かない。
+  const some = repo();
+  write(some, DECLARATION, '{ "decisions": [], "rules": { "git:push-tag": "allow" } }\n');
+  const partial = cli('sync', some);
+  assert.equal(partial.status, 0, partial.err);
+  assert.match(partial.out, /^- `decisions`: /m);
+  assert.doesNotMatch(partial.out, /^- `protected`: |^- `delegated`: |^- `allowAiAttribution`: |push は確認されません/m);
   // AGENTS.md と ARCHITECTURE.md が無いプロジェクトにも、作らない。
-  const bare = repo();
-  write(bare, '.agents/dotagents.jsonc', '{ "decisions": ["決定 A"] }\n');
-  assert.equal(cli('sync', bare).status, 0);
-  assert.ok(!exists(bare, 'AGENTS.md') && !exists(bare, 'ARCHITECTURE.md'));
-  // 無い、空、読めないときは、案内を出さない。
-  for (const text of [null, '{ "decisions": [] }\n', '{ "protected": ["staging"] }\n', '{ "decisions": ["a", ,] }']) {
+  assert.ok(!exists(some, 'AGENTS.md') && !exists(some, 'ARCHITECTURE.md'));
+  // 設定ファイルが無い、読むのをやめた項目が無い、読めないときは、案内を出さない。
+  for (const text of [null, '{ "checks": {} }\n', '{ "rules": { "git:push": { "staging": "ask" } }, "style": { "git": "trunk" } }\n', '{ "decisions": ["a", ,] }']) {
     const other = repo();
-    if (text !== null) write(other, '.agents/dotagents.jsonc', text);
+    if (text !== null) write(other, DECLARATION, text);
     const result = cli('sync', other);
     assert.equal(result.status, 0, result.err);
-    assert.doesNotMatch(result.out, /非推奨|決定事項/, String(text));
+    assert.doesNotMatch(result.out, /10\.0\.0|読まない項目/, String(text));
   }
 });
 
@@ -436,7 +447,7 @@ test('置く場所は git のリポジトリーのルートに限り、知らな
 // Codex はサブディレクトリーから始まることがあり、Antigravity は hook の cwd が分からないので、サブディレクトリーで動かす。
 function placedProject() {
   const root = repo();
-  write(root, '.agents/dotagents.jsonc', JSON.stringify({ decisions: ['決定 A'] }));
+  write(root, '.agents/dotagents.jsonc', JSON.stringify({ checks: { push: 'make check-a' } }));
   assert.equal(cli('sync', root).status, 0);
   fs.mkdirSync(path.join(root, 'packages', 'app'), { recursive: true });
   return { root, sub: path.join(root, 'packages', 'app'), codexHome: fs.mkdtempSync(path.join(os.tmpdir(), 'dotagents-codex-')) };
@@ -460,7 +471,7 @@ test('置いたものから、Claude Code、Codex、Antigravity の hook が動�
   const claude = JSON.parse(read(root, '.claude/settings.json')).hooks;
   const claudeEnv = { ...options, env: { CLAUDE_PROJECT_DIR: sub } };
   const claudeSession = shell(claude.SessionStart[0].hooks[0].command, { cwd: sub, hook_event_name: 'SessionStart', source: 'startup' }, claudeEnv);
-  assert.match(claudeSession.hookSpecificOutput.additionalContext, /決定 A/);
+  assert.match(claudeSession.hookSpecificOutput.additionalContext, /push: `make check-a`/);
   // スキルは、ホストで見える名前で指す。リポジトリーに置いたときは、どのホストも dotagents-<スキル> の名前で置いたスキル。
   assert.ok(claudeSession.hookSpecificOutput.additionalContext.includes('`dotagents-releases`') && exists(root, '.claude/skills/dotagents-releases/SKILL.md'));
   assert.doesNotMatch(claudeSession.hookSpecificOutput.additionalContext, /`dotagents:/);
@@ -472,7 +483,7 @@ test('置いたものから、Claude Code、Codex、Antigravity の hook が動�
 
   const codex = JSON.parse(read(root, '.codex/hooks.json')).hooks;
   const codexSession = shell(codex.SessionStart[0].hooks[0].command, { cwd: sub, hook_event_name: 'SessionStart' }, options).hookSpecificOutput.additionalContext;
-  assert.match(codexSession, /決定 A/);
+  assert.match(codexSession, /push: `make check-a`/);
   assert.ok(codexSession.includes('`dotagents-releases`') && exists(root, '.agents/skills/dotagents-releases/SKILL.md'));
   assert.equal(shell(codex.PreToolUse[0].hooks[0].command, { cwd: sub, tool_name: 'Bash', tool_input: { command: RELEASE } }, options).hookSpecificOutput.permissionDecision, 'deny');
   // リポジトリーに置いたときは、エージェントの定義を利用者の設定(~/.codex/agents/)に書かない。
@@ -481,7 +492,7 @@ test('置いたものから、Claude Code、Codex、Antigravity の hook が動�
   const antigravity = JSON.parse(read(root, '.agents/hooks.json')).dotagents;
   const common = { conversationId: 'c1', workspacePaths: [root] };
   const antigravitySession = shell(antigravity.SessionStart[0].command, common, options).injectSteps[0].systemMessage.systemMessage;
-  assert.match(antigravitySession, /決定 A/);
+  assert.match(antigravitySession, /push: `make check-a`/);
   assert.ok(antigravitySession.includes('`dotagents-releases`'));
   assert.equal(shell(antigravity.PreToolUse[0].hooks[0].command, { ...common, toolCall: { name: 'run_command', args: { CommandLine: RELEASE, Cwd: sub } } }, options).decision, 'force_ask');
 });

@@ -9,6 +9,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { REMOVED } from '../plugin/src/declaration.mjs';
 import { REPOSITORY, remove, StopError, sync, VERSION } from './project.mjs';
 
 const USAGE = `使い方: npx @hiroiku/dotagents@latest <コマンド> [<プロジェクトのパス>] [--force]
@@ -44,23 +45,20 @@ function oldLines(old) {
   return ['', `古い参照を外しました。GitHub の ${REPOSITORY} から入れる参照で、リポジトリーに置いたものと両方が有効になるためです(remove では元に戻しません):`, ...old.flatMap(({ rel, items }) => items.map((item) => `  ${rel}: ${item}`))];
 }
 
-// 設定ファイルの decisions は非推奨。AGENTS.md か ARCHITECTURE.md に貼れる形で示す。どちらも書き換えない。
-function decisionsLines(decisions) {
-  if (!decisions.length) return [];
-  const bullet = (text) => `- ${text.trim().split(/\r?\n/).join('\n  ')}`;
+// 設定ファイルに、10.0.0 で読むのをやめた項目が残っているときの案内。書き直す先を示す。項目は書き換えない。
+function removedLines(removed) {
+  if (!removed.length) return [];
   return [
     '',
-    '設定ファイル(dotagents.jsonc)の decisions は非推奨です。9.x のあいだは読み込みますが、10.0.0 で読まれなくなります。プロジェクトの決めごとは、作業の手順なら AGENTS.md に、技術の選定、構成、配置、不変条件なら ARCHITECTURE.md に書いてください。',
-    '次の内容を、AGENTS.md か ARCHITECTURE.md に、中身に合わせて移し、移したら decisions を消してください。AGENTS.md と ARCHITECTURE.md は書き換えていません。',
+    '設定ファイル(.agents/dotagents.jsonc)に、10.0.0 から読まない項目が残っています。書いてあった指定は働かず、既定の動作になります。項目ごとに次の先へ書き直して、その項目を消してください。sync は、これらの項目を書き換えません。',
     '',
-    '## 決定事項',
-    '',
-    ...decisions.map(bullet),
+    ...removed.map((key) => `- \`${key}\`: ${REMOVED[key]}`),
+    ...(removed.includes('protected') ? ['', '`protected` に書いたブランチは、共有ブランチとして扱われず、そこへの push は確認されません。'] : []),
   ];
 }
 
-function syncReport({ root, from, to, changes, old, decisions }) {
-  if (!changes.length) return [`dotagents ${to} は ${root} に置かれていて、変えるファイルはありません。`, ...decisionsLines(decisions)];
+function syncReport({ root, from, to, changes, old, removed }) {
+  if (!changes.length) return [`dotagents ${to} は ${root} に置かれていて、変えるファイルはありません。`, ...removedLines(removed)];
   const head = from === null ? `dotagents ${to} を ${root} に置きました。` : from === to ? `dotagents ${to} を ${root} に置き直しました。` : `dotagents を ${from} から ${to} に置き直しました(${root})。`;
   return [
     head,
@@ -71,7 +69,7 @@ function syncReport({ root, from, to, changes, old, decisions }) {
     '次の手順:',
     '- 変わったファイルをコミットし、PR にしてください。',
     '- Codex を使う人は、取り込んだあとに Codex で /hooks を開き、dotagents の hook を承認し直す必要があります。承認するまで、Codex では dotagents の hook が動きません。',
-    ...decisionsLines(decisions),
+    ...removedLines(removed),
   ];
 }
 

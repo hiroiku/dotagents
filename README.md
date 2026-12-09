@@ -116,7 +116,7 @@ What each role receives: every agent gets the parts of the default rules that ev
 What Antigravity cannot enforce:
 
 - **Limits on the builder and the reviewer are text only.** A hook is not told which agent made a call, so every call is judged as the orchestrator's: a subagent's outward operation is asked of you instead of stopped, and the heavy `push` and `release` checks are not stopped in a subagent.
-- **No facts at a subagent's start.** There is no subagent-start event, so the check entry points (and the deprecated `decisions`) reach the main session only; when a subagent is used, what it needs has to be written in its request. The documentation does not say whether `SessionStart` also fires inside a subagent; if it does, the subagent also receives the main-session-only parts.
+- **No facts at a subagent's start.** There is no subagent-start event, so the check entry points reach the main session only; when a subagent is used, what it needs has to be written in its request. The documentation does not say whether `SessionStart` also fires inside a subagent; if it does, the subagent also receives the main-session-only parts.
 - **No connector check.** Messages through MCP tools are not judged by the hook (Antigravity asks for unconfigured MCP calls by default).
 
 The same limits apply when the harness is placed in a repository; the parts every role reads then come from `.agents/rules/dotagents.md`.
@@ -144,20 +144,20 @@ Facts that differ per project live in one file, `.agents/dotagents.jsonc`. Hooks
 
 `rules` says, rule by rule, how the hook applies it. The key is the rule, the value is the strength: `deny` (the hook blocks and returns the reason to the agent), `ask` (the hook asks the user), or `allow` (the rule is not applied). To vary it by target, the value becomes a table of target to strength, so the strength is always the innermost value. A rule's prefix names what the operation changes, not the command used: `git:` is the shared repository's history, `github:` is what lives on GitHub, `ci:` is the CI configuration. Each rule accepts only the strengths it supports, and the rules that move the line itself (rewriting a shared branch, bypassing branch protection, editing this file) cannot be weakened. A line the harness cannot read is left at its default, and the orchestrator tells the user which line it was.
 
-The older keys `protected`, `delegated`, and `allowAiAttribution` are still read. For a rule that `rules` names, `delegated` and `allowAiAttribution` are not read. Branches in `protected` are always added to the shared branches. Both choices keep a confirmation in place when a project writes the same thing in two places.
+The older keys `protected`, `delegated`, `allowAiAttribution`, and `decisions` are not read from 10.0.0. What they said no longer applies, and the defaults do. A branch listed in `protected` is no longer a shared branch, so a push to it is no longer confirmed. Rewrite `protected`, `delegated`, and `allowAiAttribution` as `rules`, and move `decisions` to `AGENTS.md` or `ARCHITECTURE.md`. While a key is still there, the orchestrator suggests the rewrite and `sync` prints where each key goes (neither edits a file).
 
 What each key means and when to write it is described once, in the `description` fields of [`plugin/schema/dotagents.schema.json`](plugin/schema/dotagents.schema.json). The agents are told that file's path at the start of every session.
 
 ### Project decisions go in AGENTS.md and ARCHITECTURE.md
 
-The declaration holds only what the hooks judge by: `rules` and `checks` (and the older `protected`, `delegated`, `allowAiAttribution`). The project's own decisions go in two files, by what they are about:
+The declaration holds only what the hooks judge by: `rules` and `checks`. The project's own decisions go in two files, by what they are about:
 
 - `AGENTS.md`: how agents work in the project (setting up the environment, the commands to run, how work proceeds, what review does not look at). It is the README for agents.
 - `ARCHITECTURE.md`: the technology chosen, the structure, where things go, and the invariants, each with its reason and the condition for revisiting it.
 
 Codex reads `AGENTS.md` as it is, and so does Claude Code from 2.1.277 when there is no `CLAUDE.md`; Claude Code's own `builder` and `reviewer` subagents also load the project's instructions, `AGENTS.md` included. If anyone on the project uses a Claude Code older than 2.1.277, make `CLAUDE.md` a symbolic link to `AGENTS.md` (`ln -s AGENTS.md CLAUDE.md`). Detailed specifications go in docs; `AGENTS.md` links to them and to `ARCHITECTURE.md`.
 
-The declaration's `decisions` array is deprecated. 9.x still reads it and gives it to every role; 10.0.0 will not. While it is there, the orchestrator suggests moving each entry to `AGENTS.md` or `ARCHITECTURE.md` by what it is about, and `sync` prints the entries as Markdown you can paste (it never edits either file). The harness's own text has no limits on time or count; a project that needs one writes it in `AGENTS.md` with its reason.
+The harness's own text has no limits on time or count; a project that needs one writes it in `AGENTS.md` with its reason.
 
 ## Contents
 

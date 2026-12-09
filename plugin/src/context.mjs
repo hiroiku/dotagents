@@ -8,7 +8,7 @@
 
 import path from 'node:path';
 import { coreText } from './core.mjs';
-import { CHECK_STAGES, list, readDeclaration } from './declaration.mjs';
+import { CHECK_STAGES, readDeclaration, REMOVED, removedKeys } from './declaration.mjs';
 import { roles } from './roles.mjs';
 import { allowedOperations, readRules } from './rules.mjs';
 import { PLUGIN_ROOT } from './root.mjs';
@@ -58,9 +58,19 @@ function standing(role, shared = true) {
   return [`# ${RULES_TITLE}(続き)`, `## ${POLICY_TITLE}\n\n${schemaNote()}`, ...sections(role, ['main'])];
 }
 
-// `decisions` は 9.1.0 で非推奨にした。決めごとは、作業の手順なら AGENTS.md に、技術の選定や構成なら ARCHITECTURE.md に書く。
-// 10.0.0 で読むのをやめる。それまでは読み込み、オーケストレーターに移行を提案させる。
-const DECISIONS_NOTICE = '`.agents/dotagents.jsonc` の `decisions` は非推奨で、10.0.0 で読まれなくなる。利用者に、AGENTS.md か `ARCHITECTURE.md` に、中身に合わせて移すことを提案する。';
+// 10.0.0 で読むのをやめた項目(declaration.mjs の REMOVED)が残っているときの案内。黙って読まないと、利用者は書いたとおりに
+// 動いていると思い続けるので、利用者と話すオーケストレーターにだけ伝える。`protected` は、読まないと確認が外れる向きに
+// 変わるので、そのことを書く。ほかの 3 つは、確認が増えるか、ブロックに戻るか、文が届かなくなる向きである。
+const REMOVED_NOTICE = '`.agents/dotagents.jsonc` に、10.0.0 から読まない項目が残っている。書いてあった指定は働いておらず、既定の動作にしている。利用者に、項目ごとに次の先へ書き直して、その項目を消すことを提案する。';
+const PROTECTED_NOTICE = '`protected` に書いたブランチは、共有ブランチとして扱っておらず、そこへの push を確認していない。';
+
+function removedNotice(value) {
+  const keys = removedKeys(value);
+  if (!keys.length) return '';
+  const lines = [REMOVED_NOTICE, '', ...keys.map((key) => `- \`${key}\`: ${REMOVED[key]}`)];
+  if (keys.includes('protected')) lines.push('', PROTECTED_NOTICE);
+  return lines.join('\n');
+}
 
 // ビルダーとレビュアーが実行しないチェック。
 const HEAVY = { push: ['push 時', 'バッチを push する前'], release: ['リリース前', 'リリースの前'] };
@@ -78,12 +88,6 @@ const IGNORED_NOTICE = '`.agents/dotagents.jsonc` の `rules` に、決まりの
 function projectFacts({ role, value, error, declared }) {
   const parts = [];
   if (role === 'orchestrator' && error) parts.push(`dotagents.jsonc を読めなかったので、無いものとして動いている。次のエラーを利用者に伝える。\n\nエラー: ${error}`);
-  const decisions = list(value.decisions);
-  if (decisions.length) {
-    const lines = ['## 決定事項', '', ...decisions.map((line) => `- ${line}`)];
-    if (role === 'orchestrator') lines.push('', DECISIONS_NOTICE);
-    parts.push(lines.join('\n'));
-  }
   const checks = CHECK_STAGES.filter((key) => typeof value.checks?.[key] === 'string' && value.checks[key]);
   if (checks.length) {
     const lines = ['## チェックのコマンド', '', ...checks.map((key) => `- ${key}: \`${value.checks[key]}\``)];
@@ -98,12 +102,14 @@ function projectFacts({ role, value, error, declared }) {
     const allowed = allowedOperations(rules);
     if (allowed.length) parts.push(`## 委任された操作\n\n次の操作は、利用者に確認せずに進める: ${allowed.join('、')}`);
     if (rules.ignored.length) parts.push(`## 読めなかった決まり\n\n${IGNORED_NOTICE}\n\n${rules.ignored.map((line) => `- \`${line}\``).join('\n')}`);
+    const removed = removedNotice(value);
+    if (removed) parts.push(`## 読まない項目\n\n${removed}`);
   }
   return parts.length ? [`# ${SETTINGS_TITLE}`, ...parts].join('\n\n') : '';
 }
 
 // ロールが毎回読む文の字数。hook が入れる文に、ホストが入れるエージェントの定義の本文を加えて数える。
-// `dotagents.jsonc` から導いた事実(決定、チェックのコマンド)は、プロジェクトが持つものなので数えない。
+// `dotagents.jsonc` から導いた事実(チェックのコマンド、委任された操作)は、プロジェクトが持つものなので数えない。
 // README の字数の目安と、Codex に切らずに渡せるかの確認に使う。
 export function standingSize(role) {
   const body = roles().find((definition) => definition.name === role)?.body ?? '';

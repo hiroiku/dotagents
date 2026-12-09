@@ -23,11 +23,10 @@ test('どのロールにも入る部分はどのロールにも、メインの�
   }
 });
 
-test('プロジェクトの決定とチェックの入口は、どのロールにも届く', () => {
-  const cwd = project({ decisions: ['コントラストはデザイナーの指示なので指摘しない'], checks: { edit: 'biome check {file}', push: 'npm run check' }, delegated: ['push:develop'] });
+test('チェックの入口は、どのロールにも届く', () => {
+  const cwd = project({ checks: { edit: 'biome check {file}', push: 'npm run check' }, rules: { 'git:push': { develop: 'allow' } } });
   for (const role of ['orchestrator', 'builder', 'reviewer', 'worker']) {
     const text = contextFor({ role, cwd });
-    assert.match(text, /コントラストはデザイナーの指示なので指摘しない/, role);
     assert.match(text, /edit: `biome check \{file\}`/, role);
     assert.match(text, /push: `npm run check`/, role);
   }
@@ -41,16 +40,12 @@ test('プロジェクトの決定とチェックの入口は、どのロール�
   assert.doesNotMatch(contextFor({ role: 'builder', cwd: project({ checks: { edit: 'biome check {file}' } }) }), /メインのセッションで 1 回だけ実行する/);
 });
 
-// 任せた操作は、古い delegated と rules のどちらに書いても、同じ文になる。
 test('rules に任せると書いた操作と、読めなかった行は、オーケストレーターにだけ届く', () => {
   const allowed = (declaration) => contextFor({ role: 'orchestrator', cwd: project(declaration) }).match(/確認せずに進める: (.*)$/m)?.[1];
   assert.equal(allowed({ rules: { 'git:push': { develop: 'allow' }, 'git:push-tag': 'allow', 'github:run-workflow': { 'deploy.yml': 'allow' } } }), '共有ブランチへの push(develop)、tag の push、workflow の起動(deploy.yml)');
-  assert.equal(allowed({ rules: { 'git:push': { develop: 'allow' }, 'git:push-tag': 'allow' } }), allowed({ delegated: ['push:develop', 'tag'] }));
   assert.equal(allowed({ rules: { 'git:push': { '*': 'allow', main: 'ask' } } }), '共有ブランチへの push(main を除く)');
   assert.equal(allowed({ rules: { 'git:push-tag': { 'nightly-*': 'allow', 'nightly-keep': 'ask' } } }), 'tag の push(nightly-*。nightly-keep を除く)');
   assert.equal(allowed({ rules: { 'git:push': { develop: 'allow', staging: 'ask' } } }), '共有ブランチへの push(develop)');
-  // rules に書いた決まりでは、古い delegated を読まない。
-  assert.equal(allowed({ delegated: ['push', 'tag'], rules: { 'git:push': { staging: 'ask' } } }), 'tag の push');
   // 確認にしただけの決まり、弱められない決まり、AI の関与の記述は、任せた操作に並べない。
   assert.equal(allowed({ rules: { 'git:push': { staging: 'ask' }, 'git:rewrite': 'ask', 'agent:credit-ai': 'allow' } }), undefined);
   // 定期実行で動く workflow の追加は、認めた(allow)ときだけ並べる。ブロックにした対象は、確認にした対象と同じく、除く対象として並べる。
@@ -58,7 +53,6 @@ test('rules に任せると書いた操作と、読めなかった行は、オ�
   assert.equal(allowed({ rules: { 'ci:add-schedule': { 'nightly.yml': 'allow' } } }), '定期実行で動く workflow の追加(nightly.yml)');
   assert.equal(allowed({ rules: { 'ci:add-schedule': { '*': 'allow', 'deploy.yml': 'deny', 'report.yml': 'ask' } } }), '定期実行で動く workflow の追加(deploy.yml、report.yml を除く)');
   assert.equal(allowed({ rules: { 'ci:add-schedule': 'ask' } }), undefined);
-  assert.equal(allowed({ delegated: ['schedule'] }), undefined);
   const cwd = project({ rules: { 'git:push': 'deny', 'git:psuh': 'allow', 'github:merge-pr': 'allow' } });
   const text = contextFor({ role: 'orchestrator', cwd });
   assert.match(text, /## 読めなかった決まり\n\n[^\n]*既定の動作にしている。次の行を利用者に伝える。\n\n- `"git:push": "deny"`\n- `"git:psuh"`/);
@@ -111,65 +105,79 @@ test('dotagents.jsonc の無いリポジトリーでも、入れる提案は入�
 // 宣言が無いと、チェックのコマンドがどのエージェントにも伝わらず、ビルダーとレビュアーに重いチェックを実行させない hook も働かない。
 test('dotagents.jsonc があって checks を書いていないときだけ、オーケストレーターに、checks を書くことの提案が入る', () => {
   const notice = /## チェックのコマンド\n\n`\.agents\/dotagents\.jsonc` に `checks` が無いので、[^\n]*hook も働かない。プロジェクトにある既存のコマンドから選んで `checks` に書くことを、利用者に提案する\(チェックが要らないプロジェクトは、`"checks": \{\}` と書けば、この文は出ない\)。/;
-  for (const declaration of [{}, { delegated: ['tag'] }, { decisions: ['a'] }]) {
+  for (const declaration of [{}, { rules: { 'git:push-tag': 'allow' } }, { $schema: 'a' }]) {
     const cwd = project(declaration);
     assert.match(contextFor({ role: 'orchestrator', cwd }), notice, JSON.stringify(declaration));
     assert.match(contextFor({ role: 'orchestrator', cwd, host: 'codex' }), notice);
     for (const role of ['builder', 'reviewer', 'worker']) assert.doesNotMatch(contextFor({ role, cwd }), /`checks` が無い/, role);
   }
   // 空の checks は「要らない」の宣言で、コマンドを 1 つでも書いていれば、それが入る。
-  for (const declaration of [{ checks: {} }, { checks: { edit: 'biome check {file}' } }, { checks: { push: 'npm run check' }, delegated: ['tag'] }]) {
+  for (const declaration of [{ checks: {} }, { checks: { edit: 'biome check {file}' } }, { checks: { push: 'npm run check' }, rules: { 'git:push-tag': 'allow' } }]) {
     for (const role of ['orchestrator', 'builder', 'reviewer', 'worker']) assert.doesNotMatch(contextFor({ role, cwd: project(declaration) }), /`checks` が無い/, role);
   }
   // 設定ファイルの無いリポジトリーと、読めない設定ファイルには入れない。
   assert.doesNotMatch(contextFor({ role: 'orchestrator', cwd: fs.mkdtempSync(path.join(os.tmpdir(), 'dotagents-context-')) }), /`checks` が無い/);
-  assert.doesNotMatch(contextFor({ role: 'orchestrator', cwd: project('{ "delegated": , }') }), /`checks` が無い/);
+  assert.doesNotMatch(contextFor({ role: 'orchestrator', cwd: project('{ "rules": , }') }), /`checks` が無い/);
 });
 
 test('読めない dotagents.jsonc は、行と列を添えて、オーケストレーターに知らせる', () => {
-  const cwd = project('{\n  "decisions": ["a"],\n  "checks": ,\n}');
+  const cwd = project('{\n  "rules": {},\n  "checks": ,\n}');
   assert.match(contextFor({ role: 'orchestrator', cwd }), /dotagents\.jsonc を読めなかった[^\n]*\n\nエラー: 3 行 13 列: /);
   assert.doesNotMatch(contextFor({ role: 'builder', cwd }), /dotagents.jsonc を読めなかった/);
   assert.equal(contextFor({ role: 'builder', cwd }), contextFor({ role: 'builder', cwd: project({}) }));
 });
 
 test('dotagents.jsonc は注釈と末尾のカンマを許し、古い dotagents.json は読まない', () => {
-  const cwd = project('// このプロジェクトの決めごと\n{\n  "decisions": ["コントラストは指摘しない", /* 理由はデザイナーの指示 */],\n  "checks": { "push": "npm run check", },\n}\n');
-  for (const role of ['orchestrator', 'builder', 'reviewer', 'worker']) {
-    assert.match(contextFor({ role, cwd }), /コントラストは指摘しない/, role);
-    assert.match(contextFor({ role, cwd }), /push: `npm run check`/, role);
-  }
+  const cwd = project('// このプロジェクトの設定\n{\n  "rules": { "git:push-tag": "allow", /* リリースは任せる */ },\n  "checks": { "push": "npm run check", },\n}\n');
+  for (const role of ['orchestrator', 'builder', 'reviewer', 'worker']) assert.match(contextFor({ role, cwd }), /push: `npm run check`/, role);
+  assert.match(contextFor({ role: 'orchestrator', cwd }), /確認せずに進める: tag の push$/m);
   // 名前が .json のままのファイルは、読まない。知らせもしない。
   const old = fs.mkdtempSync(path.join(os.tmpdir(), 'dotagents-context-'));
   fs.mkdirSync(path.join(old, '.agents'));
-  fs.writeFileSync(path.join(old, '.agents', 'dotagents.json'), JSON.stringify({ decisions: ['古い名前の決定'], checks: { push: 'make' } }));
+  fs.writeFileSync(path.join(old, '.agents', 'dotagents.json'), JSON.stringify({ rules: { 'git:push-tag': 'allow' }, checks: { push: 'make' } }));
   const none = fs.mkdtempSync(path.join(os.tmpdir(), 'dotagents-context-'));
   for (const role of ['orchestrator', 'builder', 'reviewer', 'worker']) {
-    assert.doesNotMatch(contextFor({ role, cwd: old }), /古い名前の決定|push: `make`/, role);
+    assert.doesNotMatch(contextFor({ role, cwd: old }), /確認せずに進める|push: `make`/, role);
     assert.equal(contextFor({ role, cwd: old }), contextFor({ role, cwd: none }), role);
   }
 });
 
-// decisions は非推奨のあいだも読む(上のテスト)。移すことの提案は、利用者と話すオーケストレーターにだけ入る。
-test('decisions があるときだけ、オーケストレーターに、AGENTS.md か ARCHITECTURE.md へ移すことの提案が入る', () => {
-  const notice = /`\.agents\/dotagents\.jsonc` の `decisions` は非推奨で、10\.0\.0 で読まれなくなる。利用者に、AGENTS\.md か `ARCHITECTURE\.md` に、中身に合わせて移すことを提案する。/;
-  const cwd = project({ decisions: ['a'] });
-  assert.match(contextFor({ role: 'orchestrator', cwd }), notice);
-  assert.match(contextFor({ role: 'orchestrator', cwd, host: 'codex' }), notice);
-  for (const role of ['builder', 'reviewer', 'worker']) assert.doesNotMatch(contextFor({ role, cwd }), /非推奨/, role);
-  for (const declaration of [{}, { decisions: [] }, { decisions: [1, ''] }, { checks: { push: 'npm test' }, delegated: ['tag'] }]) {
-    for (const role of ['orchestrator', 'builder', 'reviewer', 'worker']) assert.doesNotMatch(contextFor({ role, cwd: project(declaration) }), /非推奨|10\.0\.0/, role);
+// 10.0.0 で読むのをやめた項目は、残っていても読まない。黙って読まないと、利用者は書いたとおりに動いていると思い続けるので、
+// 書き直す先を、利用者と話すオーケストレーターにだけ伝える。
+test('読むのをやめた項目が残っているときだけ、オーケストレーターに、書き直す先の案内が入る', () => {
+  const cwd = project({ protected: ['staging'], delegated: ['push:develop', 'tag'], allowAiAttribution: true, decisions: ['コントラストは指摘しない'] });
+  for (const host of ['claude', 'codex']) {
+    const text = contextFor({ role: 'orchestrator', cwd, host });
+    assert.match(text, /## 読まない項目\n\n`\.agents\/dotagents\.jsonc` に、10\.0\.0 から読まない項目が残っている。書いてあった指定は働いておらず、既定の動作にしている。利用者に、項目ごとに次の先へ書き直して、その項目を消すことを提案する。\n\n- `protected`: /, host);
+    assert.match(text, /^- `protected`: `rules` の `"git:push": \{ "<ブランチ>": "ask" \}`$/m, host);
+    assert.match(text, /^- `delegated`: `rules` に、決まりごとの `allow`\(例: `push:develop` は `"git:push": \{ "develop": "allow" \}`、`tag` は `"git:push-tag": "allow"`\)$/m, host);
+    assert.match(text, /^- `allowAiAttribution`: `rules` の `"agent:credit-ai": "allow"`$/m, host);
+    assert.match(text, /^- `decisions`: AGENTS\.md\(作業の手順\)か `ARCHITECTURE\.md`\(技術の選定、構成、配置、不変条件\)$/m, host);
+    // protected は、読まないと確認が外れる向きに変わるので、そのことを書く。
+    assert.match(text, /^`protected` に書いたブランチは、共有ブランチとして扱っておらず、そこへの push を確認していない。$/m, host);
+    // 書いてあった指定は、どれも働いていない。
+    assert.doesNotMatch(text, /確認せずに進める|## 決定事項|コントラストは指摘しない/, host);
+  }
+  for (const role of ['builder', 'reviewer', 'worker']) assert.doesNotMatch(contextFor({ role, cwd }), /読まない項目|10\.0\.0|コントラストは指摘しない/, role);
+  // 残っている項目だけを並べる。値が空でも、残っていれば並べる。protected が無ければ、確認が外れる話は書かない。
+  const some = contextFor({ role: 'orchestrator', cwd: project({ delegated: [], decisions: [], rules: { 'git:push-tag': 'allow' } }) });
+  assert.match(some, /^- `delegated`: /m);
+  assert.match(some, /^- `decisions`: /m);
+  assert.doesNotMatch(some, /^- `protected`: |^- `allowAiAttribution`: |push を確認していない/m);
+  assert.match(some, /確認せずに進める: tag の push$/m);
+  for (const declaration of [{}, { rules: { 'git:push': { staging: 'ask' }, 'agent:credit-ai': 'allow' } }, { checks: { push: 'npm test' }, style: { git: 'trunk' }, outward: ['x'] }]) {
+    for (const role of ['orchestrator', 'builder', 'reviewer', 'worker']) assert.doesNotMatch(contextFor({ role, cwd: project(declaration) }), /読まない項目|10\.0\.0/, `${role}: ${JSON.stringify(declaration)}`);
   }
 });
 
 // 見出しは、H1 が出どころ(既定のルールとプロジェクトの設定)、H2 が分野、H3 が話題で、H4 は使わない。
 test('ロールごとに入る分野は、メインのセッションと、サブエージェントで分かれ、H1 は 2 つまでで、H4 を使わない', () => {
-  const cwd = project({ decisions: ['a'], checks: { push: 'npm test' }, delegated: ['tag'] });
+  const cwd = project({ checks: { push: 'npm test' }, rules: { 'git:push-tag': 'allow' } });
   const headings = (text, level) => text.split('\n').filter((line) => line.startsWith(`${'#'.repeat(level)} `)).map((line) => line.slice(level + 1));
   assert.deepEqual(headings(contextFor({ role: 'orchestrator', cwd }), 1), ['dotagents の既定のルール', 'このプロジェクトの設定(.agents/dotagents.jsonc)']);
-  assert.deepEqual(headings(contextFor({ role: 'orchestrator', cwd }), 2), ['基本方針', '設計', '決定と記録', '進行', 'Git', 'GitHub', '決定事項', 'チェックのコマンド', '委任された操作']);
+  assert.deepEqual(headings(contextFor({ role: 'orchestrator', cwd }), 2), ['基本方針', '設計', '決定と記録', '進行', 'Git', 'GitHub', 'チェックのコマンド', '委任された操作']);
   for (const role of ['builder', 'reviewer', 'worker']) {
-    assert.deepEqual(headings(contextFor({ role, cwd }), 2), ['基本方針', '設計', '決定と記録', 'Git', '決定事項', 'チェックのコマンド'], role);
+    assert.deepEqual(headings(contextFor({ role, cwd }), 2), ['基本方針', '設計', '決定と記録', 'Git', 'チェックのコマンド'], role);
     assert.deepEqual(headings(contextFor({ role, cwd }), 3), ['判断基準', 'レイヤー構成(layered)', 'テスト', 'ARCHITECTURE.md', '記録の置き場所', 'コミット'], role);
   }
   for (const role of ['orchestrator', 'builder', 'reviewer', 'worker']) {

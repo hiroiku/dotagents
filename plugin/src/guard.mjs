@@ -6,7 +6,7 @@
 //   { decision: 'ask', … }       利用者に確かめる(確かめる手段のあるホストでだけ返す)
 //
 // 確かめるのは、外部に影響する操作と、確認ルールそのものを動かす操作だけにする。プロジェクトが `dotagents.jsonc` の
-// `rules`(と、古い `delegated`)で任せた操作は通す。読めない形は通す。判定の誤りで、作業そのものを止めないためである。
+// `rules` で任せた操作は通す。読めない形は通す。判定の誤りで、作業そのものを止めないためである。
 // 定期実行で動く workflow の追加だけは、書き込みの中身を読めないときに止める。ファイルを編集するツールで書き直せば、読めるからである。
 // 決まりの名前と、決まりごとに書ける強さは、rules.mjs が持つ。
 // これは誤りを防ぐ仕掛けで、隔離ではない。スクリプトの中に隠した操作までは読まない。
@@ -627,8 +627,7 @@ export function decide(request, given) {
   const tools = remembered(given ?? runners());
   const { value: declaration } = readDeclaration(request.cwd);
   if (request.tool === 'shell') {
-    // AI の関与を示す記述は、既定でブロックする。プロジェクトが `rules` の `"agent:credit-ai": "allow"`(か、古い
-    // `"allowAiAttribution": true`)を書いたときだけ通す。
+    // AI の関与を示す記述は、既定でブロックする。プロジェクトが `rules` の `"agent:credit-ai": "allow"` を書いたときだけ通す。
     const stamp = strengthOf(readRules(declaration), 'attribution') !== 'allow' ? attribution(request.command, request.cwd) : null;
     if (stamp) return { decision: 'deny', kind: 'attribution', reason: stamp };
     const slow = pace(request, declaration);

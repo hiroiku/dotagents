@@ -76,7 +76,7 @@ test('Antigravity の置き場は、ルールにどのロールにも入る既�
 });
 
 test('Antigravity のセッションの開始では、メインのセッションだけの既定のルールと dotagents.jsonc の事実を入れ、ルールと同じ文は入れない', () => {
-  const cwd = project({ decisions: ['決定 A'], checks: { push: 'npm test' }, delegated: ['tag'] });
+  const cwd = project({ checks: { push: 'npm test' }, rules: { 'git:push-tag': 'allow' } });
   const output = run('SessionStart', common(cwd));
   assert.equal(output.injectSteps.length, 1);
   const text = output.injectSteps[0].systemMessage.systemMessage;
@@ -84,7 +84,6 @@ test('Antigravity のセッションの開始では、メインのセッショ�
   // 示すパスは、置き場の中のファイルである。
   assert.ok(text.includes(path.join(OUT, 'schema', 'dotagents.schema.json')) && fs.existsSync(path.join(OUT, 'schema', 'dotagents.schema.json')));
   assert.match(text, /## 進行/);
-  assert.match(text, /決定 A/);
   assert.match(text, /push: `npm test`/);
   assert.match(text, /確認せずに進める: tag/);
   assert.ok(!text.includes(coreText('principles')) && !text.includes(coreText('layered')));
@@ -109,12 +108,12 @@ test('Antigravity では、外部に影響する操作を毎回確かめ、止�
 });
 
 test('Antigravity の編集の道具は、dotagents.jsonc の確かめる線を動かすときと、指示ファイルのときだけ確かめる', () => {
-  const cwd = project({ delegated: ['push:develop'], decisions: ['a'] });
+  const cwd = project({ $schema: 'a.json', rules: { 'git:push': { develop: 'allow' } } });
   const file = path.join(cwd, '.agents', 'dotagents.jsonc');
   assert.equal(tool(cwd, 'write_to_file', { TargetFile: file, CodeContent: '{}', Overwrite: true }).decision, 'force_ask');
-  assert.equal(tool(cwd, 'replace_file_content', { TargetFile: file, TargetContent: '"a"', ReplacementContent: '"a","b"', AllowMultiple: false }).decision, 'allow');
-  assert.equal(tool(cwd, 'replace_file_content', { TargetFile: file, TargetContent: 'push:develop', ReplacementContent: 'push', AllowMultiple: false }).decision, 'force_ask');
-  assert.equal(tool(cwd, 'multi_replace_file_content', { TargetFile: file, ReplacementChunks: [{ TargetContent: '"a"', ReplacementContent: '"b"' }] }).decision, 'allow');
+  assert.equal(tool(cwd, 'replace_file_content', { TargetFile: file, TargetContent: '"a.json"', ReplacementContent: '"b.json"', AllowMultiple: false }).decision, 'allow');
+  assert.equal(tool(cwd, 'replace_file_content', { TargetFile: file, TargetContent: 'develop', ReplacementContent: '*', AllowMultiple: false }).decision, 'force_ask');
+  assert.equal(tool(cwd, 'multi_replace_file_content', { TargetFile: file, ReplacementChunks: [{ TargetContent: '"a.json"', ReplacementContent: '"c.json"' }] }).decision, 'allow');
   // 書き換える場所が 1 つに決まらないときは、線が動くものとして確かめる。
   assert.equal(tool(cwd, 'replace_file_content', { TargetFile: file, TargetContent: '"', ReplacementContent: "'", AllowMultiple: false }).decision, 'force_ask');
   assert.equal(tool(cwd, 'write_to_file', { TargetFile: path.join(cwd, 'AGENTS.md'), CodeContent: 'x' }).decision, 'force_ask');

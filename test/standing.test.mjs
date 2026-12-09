@@ -37,14 +37,14 @@ test('古い dotagents.jsonc に style が残っていても、読まず、知�
   }
 });
 
-test('共有ブランチは、リモートのデフォルトブランチ、main、master、protected で、style に release-branches と書いても release/ は加わらない', () => {
+test('共有ブランチは、リモートのデフォルトブランチ、main、master と、git:push で確認にした名前で、style に release-branches と書いても release/ は加わらない', () => {
   const tools = { git: (cwd, ...args) => (args[0] === 'symbolic-ref' && args.some((arg) => arg.startsWith('refs/remotes')) ? 'origin/main' : args[0] === 'symbolic-ref' ? 'work/x' : null), gh: () => null };
   const pushed = (command, declaration) => findings({ tool: 'shell', command, cwd: '/repo' }, declaration, tools).map((finding) => `${finding.kind}:${finding.target}`);
   assert.deepEqual(pushed('git push origin release/drive-web/v1.73', { style: { git: 'release-branches' } }), []);
   assert.deepEqual(pushed('git push origin release/drive-web/v1.73', {}), []);
-  assert.deepEqual(pushed('git push origin release/drive-web/v1.73', { protected: ['release/*'] }), ['push:release/drive-web/v1.73']);
+  assert.deepEqual(pushed('git push origin release/drive-web/v1.73', { rules: { 'git:push': { 'release/*': 'ask' } } }), ['push:release/drive-web/v1.73']);
   assert.deepEqual(pushed('git push origin develop', {}), []);
-  assert.deepEqual(pushed('git push origin staging', { protected: ['staging'] }), ['push:staging']);
+  assert.deepEqual(pushed('git push origin staging', { rules: { 'git:push': { staging: 'ask' } } }), ['push:staging']);
   assert.deepEqual(pushed('git push origin main', {}), ['push:main']);
   assert.deepEqual(pushed('git push origin master', { style: { git: 'develop-master' } }), ['push:master']);
 });

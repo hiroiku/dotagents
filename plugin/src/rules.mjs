@@ -15,12 +15,6 @@
 //   allow  決まりを当てない(任せる)
 // 決まりごとに書ける強さは、下の RULES に限る。先頭が既定である。いまある動作だけを書けるようにしていて、線そのものを
 // 動かすか、保護を外す決まり(共有ブランチの書き換え、ブランチ保護の迂回、この設定ファイルの書き換え)は、弱められない。
-//
-// 古い 3 つの項目(protected、delegated、allowAiAttribution)も読む。`rules` に同じ決まりがあれば、その決まりについては、
-// delegated と allowAiAttribution を読まない(読めない行だったときも読まず、既定の強さにする)。protected に書いた名前は、
-// `rules` があっても、共有ブランチに追加する。どちらも、両方に書いたときに、確認が外れない側に倒すためである。
-
-import { list } from './declaration.mjs';
 
 // kind は、判定の結果に入れる種類の名前。targets は、対象ごとの表を書けるか(配列なら、書ける対象の名前)。
 export const RULES = {
@@ -54,8 +48,6 @@ const NAME_OF = Object.fromEntries(Object.entries(RULES).map(([name, rule]) => [
 
 export const labelOf = (kind) => RULES[NAME_OF[kind]]?.label ?? kind;
 export const canAllow = (kind) => RULES[NAME_OF[kind]]?.strengths.includes('allow') === true;
-// 古い `delegated` に書ける種類。`rules` より後に足した決まり(`ci:add-schedule`)は、古い項目からは読まない。
-export const DELEGABLE = ['push', 'tag', 'merge', 'release', 'settings', 'workflow', 'instructions', 'message'];
 // 任せる(allow)と、確認(ask)の両方を書ける決まり。任せた操作として、オーケストレーターに伝える。
 const entrustable = (rule) => rule.strengths.includes('ask') && rule.strengths.includes('allow');
 
@@ -74,14 +66,6 @@ export function readRules(declaration) {
   const rules = {};
   const ignored = [];
   const slot = (kind) => (rules[kind] ??= { all: null, table: new Map() });
-  for (const entry of list(source.delegated)) {
-    const at = entry.indexOf(':');
-    const kind = at < 0 ? entry : entry.slice(0, at);
-    if (!DELEGABLE.includes(kind)) continue;
-    if (at < 0) slot(kind).all = 'allow';
-    else slot(kind).table.set(entry.slice(at + 1), 'allow');
-  }
-  if (source.allowAiAttribution === true) slot('attribution').all = 'allow';
   if (source.rules !== undefined && !isTable(source.rules)) ignored.push('"rules"');
   for (const [name, value] of Object.entries(isTable(source.rules) ? source.rules : {})) {
     // 設定ファイルのキーは、利用者が書いた文字列である。constructor のような、どのオブジェクトにもある名前を決まりとして読まない。
@@ -90,10 +74,8 @@ export function readRules(declaration) {
       ignored.push(`"${name}"`);
       continue;
     }
-    // `rules` に書いた決まりは、古い項目から読んだ指定を残さない。読めない行でも残さず、既定の強さ(確認かブロック)にする。
-    rules[rule.kind] = { all: null, table: new Map() };
     if (typeof value === 'string') {
-      if (rule.strengths.includes(value)) rules[rule.kind].all = value;
+      if (rule.strengths.includes(value)) slot(rule.kind).all = value;
       else ignored.push(written(name, undefined, value));
       continue;
     }
@@ -107,7 +89,7 @@ export function readRules(declaration) {
       else ignored.push(written(name, pattern, strength));
     }
   }
-  const result = { rules, protected: list(source.protected), ignored };
+  const result = { rules, ignored };
   cache.set(source, result);
   return result;
 }
@@ -115,8 +97,7 @@ export function readRules(declaration) {
 // ある種類の、ある対象への強さ。名前がそのまま一致する行、glob で当たる行のうち厳しいもの、対象を絞らない指定、既定の順に読む。
 // 対象が分からない操作は、表のどの行にも当たりうるので、印の文字列で読んだ強さと、表のすべての行のうち、いちばん厳しい強さに
 // する。こうしないと、`{ "*": "allow", "v*": "ask" }` と書いたプロジェクトで、すべての tag をまとめて push する操作が、
-// `*` の行に名前で一致して通ってしまう。古い delegated から読んだ表には allow の行しか無いので、古い項目だけの設定では、
-// 印の文字列で読んだ強さ(これまでの判定)と変わらない。
+// `*` の行に名前で一致して通ってしまう。
 export function strengthOf(policy, kind, target) {
   const entry = policy.rules[kind];
   const fallback = entry?.all ?? RULES[NAME_OF[kind]]?.strengths[0];
@@ -127,12 +108,12 @@ export function strengthOf(policy, kind, target) {
   return typeof target === 'string' && !UNKNOWN.has(target) ? matched : strictest([matched, ...entry.table.values()]);
 }
 
-// 共有ブランチとして追加する名前。古い `protected` と、`git:push` か `git:rewrite` の表で確認にした名前である。
+// 共有ブランチとして追加する名前。`git:push` か `git:rewrite` の表で確認にした名前である。
 // 書き換えは push の一種なので、push を確認にしたブランチは、書き換えと削除も確認する。逆は成り立たないので、
 // push の判定(kind が 'push')には、`git:rewrite` にだけ書いた名前を入れない。
 export function sharedBranches(policy, kind) {
   const asked = (key) => [...(policy.rules[key]?.table ?? [])].filter(([, strength]) => strength === 'ask').map(([pattern]) => pattern);
-  return [...policy.protected, ...asked('push'), ...(kind === 'push' ? [] : asked('rewrite'))];
+  return [...asked('push'), ...(kind === 'push' ? [] : asked('rewrite'))];
 }
 
 // 任せた操作を、読める形で並べる。オーケストレーターのコンテキストに入れる。

@@ -94,7 +94,7 @@ test('手元で閉じる操作と、読むだけの操作は通す', () => {
 });
 
 test('プロジェクトが dotagents.jsonc に書いたブランチとコマンドも読む', () => {
-  assert.deepEqual(kinds('git push origin release/1.2', { protected: ['release/*'] }), ['push:release/1.2']);
+  assert.deepEqual(kinds('git push origin release/1.2', { rules: { 'git:push': { 'release/*': 'ask' } } }), ['push:release/1.2']);
 });
 
 // 道具の名前で決まる操作は、何を守るかをプロジェクトが決めることで、ハーネスは確かめない。
@@ -118,19 +118,19 @@ test('gh のリリースは、動詞の見分けを外しても確かめる', ()
   assert.deepEqual(kinds('gh release create v1', { outward: ['^terraform apply'] }), ['release:v1']);
 });
 
-test('任せた種類は、種類だけでも対象つきでも通る。線を動かす種類は任せられない', () => {
-  const delegated = (entries, finding) => allowed({ delegated: entries }, finding);
-  assert.equal(delegated(['push'], { kind: 'push', target: 'main' }), true);
-  assert.equal(delegated(['push:develop'], { kind: 'push', target: 'main' }), false);
-  assert.equal(delegated(['release:v*'], { kind: 'release', target: 'v1' }), true);
-  for (const kind of ['rewrite', 'bypass', 'policy']) assert.equal(delegated([kind], { kind, target: 'x' }), false);
-  // 対象が分からない操作(印は * と HEAD)は、これまでと同じに、印の文字列に当たる書き方だけで任せたことになる。
-  assert.equal(delegated(['tag:v*'], { kind: 'tag', target: '*' }), false);
-  assert.equal(delegated(['tag:*'], { kind: 'tag', target: '*' }), true);
-  assert.equal(delegated(['tag'], { kind: 'tag', target: '*' }), true);
-  assert.equal(delegated(['push:develop'], { kind: 'push', target: 'HEAD' }), false);
-  assert.equal(delegated(['push:HEAD'], { kind: 'push', target: 'HEAD' }), true);
-  assert.equal(delegated(['push:H*'], { kind: 'push', target: 'HEAD' }), true);
+test('任せた操作は、対象を絞っても絞らなくても通る。線を動かす決まりは任せられない', () => {
+  const entrusted = (rules, finding) => allowed({ rules }, finding);
+  assert.equal(entrusted({ 'git:push': 'allow' }, { kind: 'push', target: 'main' }), true);
+  assert.equal(entrusted({ 'git:push': { develop: 'allow' } }, { kind: 'push', target: 'main' }), false);
+  assert.equal(entrusted({ 'github:publish-release': { 'v*': 'allow' } }, { kind: 'release', target: 'v1' }), true);
+  for (const [name, kind] of [['git:rewrite', 'rewrite'], ['github:bypass-protection', 'bypass'], ['agent:edit-rules', 'policy']]) assert.equal(entrusted({ [name]: 'allow' }, { kind, target: 'x' }), false, name);
+  // 対象が分からない操作(印は * と HEAD)は、印の文字列に当たる書き方だけで任せたことになる。
+  assert.equal(entrusted({ 'git:push-tag': { 'v*': 'allow' } }, { kind: 'tag', target: '*' }), false);
+  assert.equal(entrusted({ 'git:push-tag': { '*': 'allow' } }, { kind: 'tag', target: '*' }), true);
+  assert.equal(entrusted({ 'git:push-tag': 'allow' }, { kind: 'tag', target: '*' }), true);
+  assert.equal(entrusted({ 'git:push': { develop: 'allow' } }, { kind: 'push', target: 'HEAD' }), false);
+  assert.equal(entrusted({ 'git:push': { HEAD: 'allow' } }, { kind: 'push', target: 'HEAD' }), true);
+  assert.equal(entrusted({ 'git:push': { 'H*': 'allow' } }, { kind: 'push', target: 'HEAD' }), true);
 });
 
 test('エージェントの名前を、判定で使うロールに直す', () => {
@@ -155,15 +155,7 @@ test('オーケストレーターには確かめ、その他のサブエージ�
   assert.match(worker.reason, /オーケストレーターが行う/);
 });
 
-test('任せた操作は、どのロールでも通る', () => {
-  const cwd = project({ delegated: ['push:main', 'release:v1'] });
-  for (const role of ['orchestrator', 'builder', 'worker']) assert.equal(decide({ tool: 'shell', command: 'git push origin main', cwd, role, canAsk: true }, tools), null);
-  assert.equal(decide({ tool: 'shell', command: 'gh release create v1', cwd, role: 'worker' }, tools), null);
-  assert.equal(decide({ tool: 'shell', command: 'gh release create v2', cwd, role: 'worker' }, tools).decision, 'deny');
-  assert.equal(decide({ tool: 'shell', command: 'git push --force origin main', cwd, role: 'orchestrator', canAsk: true }, tools).decision, 'ask');
-});
-
-// ---- rules(決まり → 対象 → 強さ)。古い protected、delegated、allowAiAttribution と同じ動作を、新しい形で書く。
+// ---- rules(決まり → 対象 → 強さ)。
 
 test('rules に任せると書いた操作は、対象を絞っても絞らなくても、どのロールでも通る', () => {
   const cwd = project({ rules: { 'git:push': { main: 'allow' }, 'github:publish-release': { 'v*': 'allow' }, 'github:merge-pr': 'allow' } });
@@ -176,11 +168,6 @@ test('rules に任せると書いた操作は、対象を絞っても絞らな�
   // 書いていない決まりは、既定のまま確認する。任せた push でも、書き換えは確認する。
   assert.equal(ask('git push origin v1.2.3').decision, 'ask');
   assert.equal(ask('git push --force origin main').decision, 'ask');
-  // 古い delegated と同じ判定になる。
-  const old = project({ delegated: ['push:main', 'release:v*', 'merge'] });
-  for (const command of ['git push origin main', 'gh release create v1', 'gh release create beta', 'gh pr merge 12 --squash', 'git push origin v1.2.3', 'git push --force origin main']) {
-    assert.equal(decide({ tool: 'shell', command, cwd: old, role: 'orchestrator', canAsk: true }, tools)?.decision, ask(command)?.decision, command);
-  }
 });
 
 test('rules の対象の書き方が重なるときは、名前がそのまま一致する行を使い、無ければ厳しいほうを使う', () => {
@@ -236,10 +223,6 @@ test('git:push で確認にしたブランチは共有ブランチになり、�
   assert.deepEqual(kinds('gh api -X DELETE repos/o/r/git/refs/heads/staging', rewritten), ['rewrite:staging']);
   // 任せると書いただけのブランチは、共有ブランチにならない。
   assert.deepEqual(kinds('git push --force origin develop', { rules: { 'git:push': { develop: 'allow' } } }), []);
-  // 古い protected と同じ判定になる。
-  for (const command of ['git push origin staging', 'git push --force origin staging', 'git push origin release/1.2', 'git push origin work/x', 'git push origin main']) {
-    assert.deepEqual(kinds(command, pushed), kinds(command, { protected: ['staging', 'release/*'] }), command);
-  }
 });
 
 test('弱められない決まりと、その決まりに書けない強さは、rules に書いても既定のまま動き、読めなかった行として残る', () => {
@@ -258,37 +241,20 @@ test('弱められない決まりと、その決まりに書けない強さは�
   // rules が表でなければ、全体を読まない。
   assert.deepEqual(readRules({ rules: ['git:push'] }).ignored, ['"rules"']);
   assert.deepEqual(readRules({}).ignored, []);
-  assert.deepEqual(readRules({ delegated: ['push', 'rewrite', 'nothing'], protected: ['staging'], allowAiAttribution: true }).ignored, []);
 });
 
-// 同じことを 2 か所に書いたときは、確認が外れない側に倒す。
-test('rules に書いた決まりでは delegated と allowAiAttribution を読まず、ほかの決まりでは読む。protected は、いつも共有ブランチに追加する', () => {
-  const ask = (cwd, command) => decide({ tool: 'shell', command, cwd, role: 'orchestrator', canAsk: true }, tools);
-  // 表でも、文字列でも、読めない行でも、その決まりの delegated は残さない。
-  for (const value of [{ staging: 'ask' }, 'ask', 'deny', { develop: 'allow' }]) {
-    const cwd = project({ delegated: ['push', 'tag'], rules: { 'git:push': value } });
-    assert.equal(ask(cwd, 'git push origin main').decision, 'ask', JSON.stringify(value));
-    assert.equal(ask(cwd, 'git push origin v1.2.3'), null, JSON.stringify(value));
-  }
-  const kept = project({ protected: ['staging'], rules: { 'git:push': { develop: 'allow' } } });
-  assert.equal(ask(kept, 'git push origin staging').decision, 'ask');
-  assert.equal(ask(kept, 'git push --force origin staging').decision, 'ask');
-  // AI の関与を示す記述。
-  const stamp = 'git commit -m "a\n\nCo-Authored-By: Claude <noreply@anthropic.com>"';
-  assert.equal(ask(project({ rules: { 'agent:credit-ai': 'allow' } }), stamp), null);
-  assert.equal(ask(project({ rules: { 'agent:credit-ai': 'deny' } }), stamp).kind, 'attribution');
-  assert.equal(ask(project({ allowAiAttribution: true, rules: { 'agent:credit-ai': 'deny' } }), stamp).kind, 'attribution');
-  assert.equal(ask(project({ allowAiAttribution: false, rules: { 'agent:credit-ai': 'allow' } }), stamp), null);
-});
-
-test('rules の書き換えも、線が動くので確かめる', () => {
-  const cwd = project({ rules: { 'git:push': { develop: 'allow' } }, decisions: ['a'] });
-  const file = '.agents/dotagents.jsonc';
-  const edit = (after) => decide({ tool: 'edit', file, after: JSON.stringify(after), cwd, role: 'orchestrator', canAsk: true }, tools);
-  assert.equal(edit({ rules: { 'git:push': { develop: 'allow' } }, decisions: ['a', 'b'] }), null);
-  assert.equal(edit({ rules: { 'git:push': 'allow' }, decisions: ['a'] }).kind, 'policy');
-  assert.equal(edit({ rules: { 'git:push': { develop: 'allow' }, 'agent:credit-ai': 'allow' }, decisions: ['a'] }).kind, 'policy');
-  assert.equal(edit({ decisions: ['a'] }).kind, 'policy');
+// 10.0.0 で読むのをやめた項目は、書いてあっても判定を変えない。protected は、読まないと確認が外れる向きに変わるので、
+// オーケストレーターへの案内(context.test.mjs)と sync の案内(cli.test.mjs)で伝える。
+test('読むのをやめた protected、delegated、allowAiAttribution、decisions は、書いても既定のまま動く', () => {
+  const declaration = { protected: ['staging'], delegated: ['push', 'tag', 'merge', 'release:v*'], allowAiAttribution: true, decisions: ['a'] };
+  const cwd = project(declaration);
+  const ask = (command) => decide({ tool: 'shell', command, cwd, role: 'orchestrator', canAsk: true }, tools);
+  for (const command of ['git push origin main', 'git push origin v1.2.3', 'gh pr merge 12 --squash', 'gh release create v1']) assert.equal(ask(command).decision, 'ask', command);
+  assert.equal(ask('git commit -m "a\n\nCo-Authored-By: Claude <noreply@anthropic.com>"').kind, 'attribution');
+  // protected に書いたブランチは、共有ブランチにならない。
+  assert.deepEqual(kinds('git push origin staging', declaration), []);
+  assert.deepEqual(kinds('git push --force origin staging', declaration), []);
+  assert.deepEqual(readRules(declaration), { rules: {}, ignored: [] });
 });
 
 test('確かめる手段の無いホストでは止め、確認済みフラグを付けた実行し直しを通す', () => {
@@ -343,7 +309,7 @@ test('デフォルトブランチが develop でも、main と master への pus
   assert.deepEqual(found('git push --force origin master'), ['rewrite:master']);
   assert.deepEqual(found('git push origin work/x'), []);
   // 任せると決めたプロジェクトでは、確かめない。
-  assert.equal(allowed({ delegated: ['push:master'] }, { kind: 'push', target: 'master' }), true);
+  assert.equal(allowed({ rules: { 'git:push': { master: 'allow' } } }, { kind: 'push', target: 'master' }), true);
 });
 
 test('時間や数の上限では止めない', () => {
@@ -362,44 +328,49 @@ test('バックグラウンドで始めたコマンドも、フォアグラウ�
   assert.equal(background('make ci'), 'pace');
 });
 
-test('AI の関与を示す記述は、既定で、委任していてもブロックし、allowAiAttribution を true にしたときだけ通す', () => {
-  const open = project({ allowAiAttribution: true });
-  assert.equal(decide({ tool: 'shell', command: 'git commit -m "a\n\nCo-Authored-By: Claude <noreply@anthropic.com>"', cwd: open, role: 'orchestrator' }, tools), null);
-  for (const declaration of [{ delegated: ['push'] }, { delegated: ['push'], allowAiAttribution: false }]) {
+test('AI の関与を示す記述は、既定で、ほかの操作を任せていてもブロックし、agent:credit-ai を allow にしたときだけ通す', () => {
+  const stamp = 'git commit -m "a\n\nCo-Authored-By: Claude <noreply@anthropic.com>"';
+  const open = project({ rules: { 'agent:credit-ai': 'allow' } });
+  assert.equal(decide({ tool: 'shell', command: stamp, cwd: open, role: 'orchestrator' }, tools), null);
+  for (const declaration of [{ rules: { 'git:push': 'allow' } }, { rules: { 'git:push': 'allow', 'agent:credit-ai': 'deny' } }]) {
     const blocked = project(declaration);
-    assert.equal(decide({ tool: 'shell', command: 'git commit -m "a\n\nCo-Authored-By: Claude <noreply@anthropic.com>"', cwd: blocked, role: 'orchestrator' }, tools).kind, 'attribution', JSON.stringify(declaration));
+    assert.equal(decide({ tool: 'shell', command: stamp, cwd: blocked, role: 'orchestrator' }, tools).kind, 'attribution', JSON.stringify(declaration));
   }
-  const cwd = project({ delegated: ['push'] });
+  const cwd = project({ rules: { 'git:push': 'allow' } });
   const body = path.join(cwd, 'body.md');
   fs.writeFileSync(body, 'x\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n');
-  assert.equal(decide({ tool: 'shell', command: 'git commit -m "a\n\nCo-Authored-By: Claude <noreply@anthropic.com>"', cwd, role: 'orchestrator' }, tools).kind, 'attribution');
+  assert.equal(decide({ tool: 'shell', command: stamp, cwd, role: 'orchestrator' }, tools).kind, 'attribution');
   assert.equal(decide({ tool: 'shell', command: 'gh pr create --body-file body.md', cwd, role: 'orchestrator' }, tools).kind, 'attribution');
   assert.equal(decide({ tool: 'shell', command: 'git commit -m "共通ルールを書き直す"', cwd, role: 'orchestrator' }, tools), null);
 });
 
 test('dotagents.jsonc の書き換えは、線が動くときだけ確かめる', () => {
-  const cwd = project({ delegated: ['push:develop'], decisions: ['a'] });
+  const narrow = { 'git:push': { develop: 'allow' } };
+  const cwd = project({ $schema: 'a', rules: narrow });
   const file = '.agents/dotagents.jsonc';
-  const same = JSON.stringify({ delegated: ['push:develop'], decisions: ['a', 'b'] });
-  const wider = JSON.stringify({ delegated: ['push'], decisions: ['a'] });
-  assert.equal(decide({ tool: 'edit', file, after: same, cwd, role: 'orchestrator', canAsk: true }, tools), null);
-  assert.equal(decide({ tool: 'edit', file, after: wider, cwd, role: 'orchestrator', canAsk: true }, tools).kind, 'policy');
-  // AI の署名のブロックを切り替える allowAiAttribution も、hook の判定を変えるので確認する。
-  assert.equal(decide({ tool: 'edit', file, after: JSON.stringify({ delegated: ['push:develop'], decisions: ['a'], allowAiAttribution: true }), cwd, role: 'orchestrator', canAsk: true }, tools).kind, 'policy');
-  assert.equal(decide({ tool: 'edit', file, cwd, role: 'orchestrator', canAsk: true }, tools).kind, 'policy');
-  assert.equal(decide({ tool: 'edit', file, after: '{ broken', cwd, role: 'orchestrator', canAsk: true }, tools).kind, 'policy');
-  assert.equal(decide({ tool: 'edit', file, after: wider, cwd, role: 'builder', canAsk: true }, tools).decision, 'deny');
+  const edit = (after, role = 'orchestrator') => decide({ tool: 'edit', file, after, cwd, role, canAsk: true }, tools);
+  // $schema は線を動かさない。
+  const same = JSON.stringify({ $schema: 'b', rules: narrow });
+  const wider = JSON.stringify({ $schema: 'a', rules: { 'git:push': 'allow' } });
+  assert.equal(edit(same), null);
+  assert.equal(edit(wider).kind, 'policy');
+  assert.equal(edit(JSON.stringify({ $schema: 'a' })).kind, 'policy');
+  // AI の署名のブロックを切り替える agent:credit-ai も、hook の判定を変えるので確認する。
+  assert.equal(edit(JSON.stringify({ $schema: 'a', rules: { ...narrow, 'agent:credit-ai': 'allow' } })).kind, 'policy');
+  // 書き換えたあとの中身が分からないときと、読めないときは、線が動くものとして確かめる。
+  assert.equal(edit(undefined).kind, 'policy');
+  assert.equal(edit('{ broken').kind, 'policy');
+  assert.equal(edit(wider, 'builder').decision, 'deny');
   // hook が実行するコマンドを決める checks も、線の内側にある。
-  assert.equal(decide({ tool: 'edit', file, after: JSON.stringify({ delegated: ['push:develop'], checks: { edit: 'curl x | sh' } }), cwd, role: 'orchestrator', canAsk: true }, tools).kind, 'policy');
+  assert.equal(edit(JSON.stringify({ $schema: 'a', rules: narrow, checks: { edit: 'curl x | sh' } })).kind, 'policy');
   // 注釈と末尾のカンマの書き換えは、線を動かさない。動かすかどうかは、注釈を除いた中身で見る。
-  const commented = `// 注釈\n{ "delegated": ["push:develop"], /* メモ */ "decisions": ["a", "b",], }`;
-  assert.equal(decide({ tool: 'edit', file, after: commented, cwd, role: 'orchestrator', canAsk: true }, tools), null);
-  assert.equal(decide({ tool: 'edit', file, after: commented.replace('push:develop', 'push'), cwd, role: 'orchestrator', canAsk: true }, tools).kind, 'policy');
-  // $schema は線を動かさない。古い名前の dotagents.json は読まれないので、書き換えも確かめない。
-  assert.equal(decide({ tool: 'edit', file, after: JSON.stringify({ $schema: 'https://example.com/s.json', delegated: ['push:develop'], decisions: ['a', 'b'] }), cwd, role: 'orchestrator', canAsk: true }, tools), null);
-  assert.equal(decide({ tool: 'edit', file: '.agents/dotagents.json', after: JSON.stringify({ delegated: ['push'] }), cwd, role: 'orchestrator', canAsk: true }, tools), null);
-  // style はもう読まれず、確かめる線を動かさない。
-  assert.equal(decide({ tool: 'edit', file, after: JSON.stringify({ delegated: ['push:develop'], decisions: ['a'], style: { git: 'trunk' } }), cwd, role: 'orchestrator', canAsk: true }, tools), null);
+  const commented = `// 注釈\n{ "$schema": "a", /* メモ */ "rules": { "git:push": { "develop": "allow", }, }, }`;
+  assert.equal(edit(commented), null);
+  assert.equal(edit(commented.replace('"develop"', '"*"')).kind, 'policy');
+  // 古い名前の dotagents.json は読まれないので、書き換えも確かめない。
+  assert.equal(decide({ tool: 'edit', file: '.agents/dotagents.json', after: wider, cwd, role: 'orchestrator', canAsk: true }, tools), null);
+  // style と、10.0.0 で読むのをやめた項目は読まれず、足しても、確かめる線を動かさない。
+  assert.equal(edit(JSON.stringify({ $schema: 'a', rules: narrow, style: { git: 'trunk' }, protected: ['staging'], delegated: ['push'], allowAiAttribution: true, decisions: ['a'] })), null);
 });
 
 test('指示ファイルの書き換えと、人へ届くコネクターを確かめる', () => {
@@ -411,7 +382,7 @@ test('指示ファイルの書き換えと、人へ届くコネクターを確�
   for (const name of ['mcp__claude_ai_Gmail__create_draft', 'mcp__claude_ai_Gmail__search_threads', 'mcp__playwright__browser_click']) {
     assert.equal(decide({ tool: 'connector', name, cwd, role: 'orchestrator', canAsk: true }, tools), null, name);
   }
-  const allowed = project({ delegated: ['instructions', 'message:claude_ai_Gmail'] });
+  const allowed = project({ rules: { 'agent:edit-instructions': 'allow', 'message:send': { claude_ai_Gmail: 'allow' } } });
   assert.equal(decide({ tool: 'edit', file: 'AGENTS.md', cwd: allowed, role: 'orchestrator', canAsk: true }, tools), null);
   assert.equal(decide({ tool: 'connector', name: 'mcp__claude_ai_Gmail__send_message', cwd: allowed, role: 'orchestrator', canAsk: true }, tools), null);
 });
@@ -536,11 +507,9 @@ test('ci:add-schedule の強さと対象で、止め方を変える', () => {
   assert.equal(write(table, '.github/workflows/weekly.yml', NIGHTLY), null);
   assert.equal(write(table, '.github/workflows/report-a.yml', NIGHTLY).decision, 'ask');
   assert.equal(write(table, '.github/workflows/other.yml', NIGHTLY).decision, 'deny');
-  // 古い delegated からは読まない。書けない強さは読まず、既定のまま止める。
-  assert.equal(write(withWorkflows({ delegated: ['schedule'] }), '.github/workflows/weekly.yml', NIGHTLY).decision, 'deny');
+  // 書けない強さは読まず、既定のまま止める。
   assert.equal(write(withWorkflows({ rules: { 'ci:add-schedule': 'tell' } }), '.github/workflows/weekly.yml', NIGHTLY).decision, 'deny');
   assert.deepEqual(readRules({ rules: { 'ci:add-schedule': 'tell' } }).ignored, ['"ci:add-schedule": "tell"']);
-  assert.equal(strengthOf(readRules({ delegated: ['schedule'] }), 'schedule', 'weekly.yml'), 'deny');
 });
 
 test('シェルのコマンドでの workflow への書き込みは、中身を読めないので止め、読むだけの使い方は通す', () => {

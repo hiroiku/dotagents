@@ -16,11 +16,11 @@ test('注釈と末尾のカンマを読み、ふつうの JSON は JSON.parse �
 {
   /* ブロックの注釈
      複数行 */
-  "protected": ["staging", /* 途中の注釈 */ "release/*",], // 行末の注釈
+  "branches": ["staging", /* 途中の注釈 */ "release/*",], // 行末の注釈
   "checks": { "push": "npm run check", },
 }
 `;
-  assert.deepEqual(parseJsonc(text), { protected: ['staging', 'release/*'], checks: { push: 'npm run check' } });
+  assert.deepEqual(parseJsonc(text), { branches: ['staging', 'release/*'], checks: { push: 'npm run check' } });
   for (const plain of ['{}', '[]', '{"a":[1,-2.5e3,true,false,null,"x"],"b":{"c":{}}}', ' \n\t[ 0 , 1 ] \r\n', '"\\u3042\\n\\"\\\\\\/"', '1e-7', '-0']) {
     assert.deepEqual(parseJsonc(plain), JSON.parse(plain), plain);
   }
@@ -29,9 +29,9 @@ test('注釈と末尾のカンマを読み、ふつうの JSON は JSON.parse �
 
 test('文字列の中の // と /* と、エスケープした引用符は、注釈として読まない', () => {
   const url = 'https://raw.githubusercontent.com/hiroiku/dotagents/master/schema/dotagents.schema.json';
-  assert.deepEqual(parseJsonc(`{ "$schema": "${url}", // 注釈\n "decisions": ["a // b", "c /* d */ e", "引用符 \\" // まだ文字列", "\\\\"] }`), {
+  assert.deepEqual(parseJsonc(`{ "$schema": "${url}", // 注釈\n "texts": ["a // b", "c /* d */ e", "引用符 \\" // まだ文字列", "\\\\"] }`), {
     $schema: url,
-    decisions: ['a // b', 'c /* d */ e', '引用符 " // まだ文字列', '\\'],
+    texts: ['a // b', 'c /* d */ e', '引用符 " // まだ文字列', '\\'],
   });
 });
 

@@ -50,7 +50,7 @@ export function attribution(command, cwd = process.cwd()) {
 
 const CORE = {
   "architecture": "### ARCHITECTURE.md\n\nプロジェクトの技術の選定と構成(部品の境界、依存の向き、配置、不変条件、外部サービスとインフラ)は、理由と見直す条件と一緒に、ルートの `ARCHITECTURE.md` にある。あれば実装前に読み、技術の選定や構成を変えたら同じコミットで更新する。書き方は `dotagents:architecture` のスキルにある。",
-  "branches": "### ブランチとマージ\n\n開発はデフォルトブランチ 1 本にマージする。リリースは、デフォルトブランチのコミットに tag を付けて行う。リリースごとのブランチは作らない。リリース済みのバージョンの修正もデフォルトブランチにマージし、次のリリースに含める。共有ブランチは、デフォルトブランチ、main、master と、`.agents/dotagents.jsonc` の `rules` の `git:push` で確認にした名前(か、`protected` に書いた名前)で、push には確認が要る。\n\n- 作業ブランチはデフォルトブランチから切り、マージ前に最新のデフォルトブランチへ rebase する。issue ごとのコミットを残してマージし、squash するときは、終えた issue すべての `Closes #番号` を本文に書く。\n- マージして push したら、作業ブランチを消す。worktree を使ったときは、worktree も消す。その前に、作業ブランチの最後のコミットがマージ先に入り、マージ先が push 済みであることを調べる。squash でマージしたブランチは `git branch --merged` では見分けられない。",
+  "branches": "### ブランチとマージ\n\n開発はデフォルトブランチ 1 本にマージする。リリースは、デフォルトブランチのコミットに tag を付けて行う。リリースごとのブランチは作らない。リリース済みのバージョンの修正もデフォルトブランチにマージし、次のリリースに含める。共有ブランチは、デフォルトブランチ、main、master と、`.agents/dotagents.jsonc` の `rules` の `git:push` で確認にした名前で、push には確認が要る。\n\n- 作業ブランチはデフォルトブランチから切り、マージ前に最新のデフォルトブランチへ rebase する。issue ごとのコミットを残してマージし、squash するときは、終えた issue すべての `Closes #番号` を本文に書く。\n- マージして push したら、作業ブランチを消す。worktree を使ったときは、worktree も消す。その前に、作業ブランチの最後のコミットがマージ先に入り、マージ先が push 済みであることを調べる。squash でマージしたブランチは `git branch --merged` では見分けられない。",
   "commits": "### コミット\n\n- issue ごとにコミットする。主題には、使う人や業務にとって何が変わったかを書く。プロジェクトにコミットメッセージの規約(Conventional Commits など)があれば、それに従う。issue を終えるコミットの本文に `Closes #番号` を書く。",
   "decisions": "過去の決定と、issue に書かれた修正方針は、文面ではなく意図に従う。構成が変わって合わなくなっていれば、意図に沿って改め、報告に書く。意図そのものを変えるときは、利用者に伝えてから進める。",
   "design": "### 判断基準\n\n構成は、既存の構成に近いかや、広く使われているかではなく、次の性質で選ぶ。\n\n- 安全性: 権限の無い操作と、あってはならない状態を、入力によって起こせないようにする。認可は入口の 1 か所で行い、あってはならない状態は型で表現できないようにする。\n- 安定性: 実行順、同時実行、途中の失敗、同じ操作の再実行で結果が変わらないようにする。障害は検知でき、手作業なしで復旧できるようにする。\n- メンテナンス性: 1 つの事実は 1 か所にだけ持ち、一覧も含めて、ほかはそこから導出する。変更の少ない中核を、変更の多い詳細に依存させない。一覧や規則を宣言するときは、実態と照合する検査と組にする。\n- パフォーマンス: 必要な処理量を超える計算、メモリー、待ち時間を生む構造にしない。件数に比例する往復を作らず、並列にできる待ちを直列にしない。\n- スケーラビリティ: コード、データ、利用者のどれが増えても、上の 4 つを保てるようにする。\n\n1. 案を考える前に、あってはならない状態、同時に起こりうること、正とするデータ(source of truth)の持ち場所、何がどれだけ増えるかを書き出す。\n2. 案には、既存の構成の延長のほかに、構造上その問題が起きなくなる案を含める。知らない領域では、設計の質で評価されている製品の解き方、使える部品、ほかの構成の失敗例を外部の資料で調べる。\n3. 5 つを同時に満たす構成を探す。状態と部品が少ない構成ほど満たしやすい。両立しないときに限り、上に書いた性質を優先する。実装コストは比較の基準に含めず、選んだあとで伝える。\n4. 症状を隠す案(キャッシュ、チェックの追加、例外の分岐)は、原因をなくす案が成り立たないと示せたときだけ選ぶ。\n5. 選んだ理由、譲ったもの、見直す条件を、issue か設計の文書に残す。この基準は長く使うコードに適用し、捨てる前提の試作には適用しない。",
@@ -208,22 +208,16 @@ export function parseJsonc(text) {
 // コメント(`//`、`/* */`)と末尾のカンマを書ける(jsonc.mjs)。古い名前の `dotagents.json` は読まない。
 //
 //   rules      決まりごとに、hook がどう当てるか。決まり → 対象 → 強さ(deny、ask、allow)の順に書く。決まりの名前と、
-//              決まりごとに書ける強さは、rules.mjs が持つ。下の protected、delegated、allowAiAttribution と同じことを書ける。
-//              同じ決まりが両方にあれば、rules を採る。
-//   protected  共有ブランチとして扱う名前。リモートのデフォルトブランチと main、master は、書かなくても含まれる。
-//              `*` が使える。
-//   delegated  確かめずに進めてよいと、プロジェクトが任せた種類。`種類` か `種類:対象`。
+//              決まりごとに書ける強さは、rules.mjs が持つ。
 //   checks     チェックごとのコマンド(edit、commit、push、release)。エージェントのコンテキストにチェックのコマンドとして入る。
 //              hook はチェックを実行しない。push と release に置いたコマンドは、ビルダーとレビュアーが実行するとブロックする。
 //              ファイルがあってこの項目が無いあいだは、書くことの提案が、オーケストレーターのコンテキストに入る(context.mjs)。
-//   allowAiAttribution  true と書くと、コミット、PR、issue、リリースに AI の関与を示す記述を書くコマンドを通す。書かなければブロックする。
-//   decisions  非推奨。プロジェクトの決めごとは、作業の手順なら AGENTS.md に、技術の選定や構成なら ARCHITECTURE.md に書く。
-//              9.x のあいだは、どのエージェントも読む。10.0.0 で読まなくなる。
 //
-// decisions のほかは、確認ルールを動かすか、hook が実行するコマンドを決める。書き換えは、それ自体を確かめる
-// (guard.mjs の policy)。
+// どちらも、確認ルールを動かすか、hook がブロックするコマンドを決める。書き換えは、それ自体を確かめる(guard.mjs の policy)。
 //
-// `style`(git と設計のスタイルの選択)は、もう読まない。残っていても、エラーにも、確認ルールの変更にもしない。
+// 10.0.0 で読むのをやめた項目(下の REMOVED)は、残っていても読まない。書いてあった指定は働かず、既定の動作になる。
+// 残っているあいだは、書き直す先を、オーケストレーターのコンテキスト(context.mjs)と `sync` の出力(cli/)が案内する。
+// `style`(git と設計のスタイルの選択)と `outward` も読まない。こちらは案内も出さない。
 //
 // 時間や数の上限は、ここに持たない。数値は決まりとして読まれ、状況に合わなくても守られる。上限が要るプロジェクトは、
 // 理由と一緒に AGENTS.md に書く。
@@ -231,9 +225,16 @@ export function parseJsonc(text) {
 
 export const DECLARATION = path.join('.agents', 'dotagents.jsonc');
 // 読む項目。schema/dotagents.schema.json の項目と一致することを、テストが守る。`$schema` はエディターのための指定で、読まない。
-export const KEYS = ['$schema', 'rules', 'protected', 'delegated', 'checks', 'allowAiAttribution', 'decisions'];
+export const KEYS = ['$schema', 'rules', 'checks'];
 export const CHECK_STAGES = ['edit', 'commit', 'push', 'release'];
-const POLICY_KEYS = ['rules', 'protected', 'delegated', 'checks', 'allowAiAttribution'];
+const POLICY_KEYS = ['rules', 'checks'];
+// 10.0.0 で読むのをやめた項目と、書き直す先。値は、案内(context.mjs、cli/)の箇条書きにそのまま入れる。
+export const REMOVED = {
+  protected: '`rules` の `"git:push": { "<ブランチ>": "ask" }`',
+  delegated: '`rules` に、決まりごとの `allow`(例: `push:develop` は `"git:push": { "develop": "allow" }`、`tag` は `"git:push-tag": "allow"`)',
+  allowAiAttribution: '`rules` の `"agent:credit-ai": "allow"`',
+  decisions: 'AGENTS.md(作業の手順)か `ARCHITECTURE.md`(技術の選定、構成、配置、不変条件)',
+};
 
 // コメントと末尾のカンマを許す。読めなければ、行と列を添えて投げる。
 export function parseDeclaration(text) {
@@ -265,9 +266,10 @@ export function readDeclaration(cwd) {
   }
 }
 
-export const list = (value) => (Array.isArray(value) ? value.filter((item) => typeof item === 'string' && item) : []);
-
 export const policyOf = (declaration) => JSON.stringify(POLICY_KEYS.map((key) => declaration?.[key] ?? null));
+
+// 設定に残っている、読むのをやめた項目の名前。値の形は見ない(空の配列や false でも、残っていれば返す)。
+export const removedKeys = (declaration) => Object.keys(REMOVED).filter((key) => declaration && typeof declaration === 'object' && Object.hasOwn(declaration, key));
 
 // ======================================================================== src/root.mjs
 
@@ -424,11 +426,6 @@ export function antigravityAgent(role, naming, prefix = 'dotagents') {
 //   allow  決まりを当てない(任せる)
 // 決まりごとに書ける強さは、下の RULES に限る。先頭が既定である。いまある動作だけを書けるようにしていて、線そのものを
 // 動かすか、保護を外す決まり(共有ブランチの書き換え、ブランチ保護の迂回、この設定ファイルの書き換え)は、弱められない。
-//
-// 古い 3 つの項目(protected、delegated、allowAiAttribution)も読む。`rules` に同じ決まりがあれば、その決まりについては、
-// delegated と allowAiAttribution を読まない(読めない行だったときも読まず、既定の強さにする)。protected に書いた名前は、
-// `rules` があっても、共有ブランチに追加する。どちらも、両方に書いたときに、確認が外れない側に倒すためである。
-
 
 // kind は、判定の結果に入れる種類の名前。targets は、対象ごとの表を書けるか(配列なら、書ける対象の名前)。
 export const RULES = {
@@ -462,8 +459,6 @@ const NAME_OF = Object.fromEntries(Object.entries(RULES).map(([name, rule]) => [
 
 export const labelOf = (kind) => RULES[NAME_OF[kind]]?.label ?? kind;
 export const canAllow = (kind) => RULES[NAME_OF[kind]]?.strengths.includes('allow') === true;
-// 古い `delegated` に書ける種類。`rules` より後に足した決まり(`ci:add-schedule`)は、古い項目からは読まない。
-export const DELEGABLE = ['push', 'tag', 'merge', 'release', 'settings', 'workflow', 'instructions', 'message'];
 // 任せる(allow)と、確認(ask)の両方を書ける決まり。任せた操作として、オーケストレーターに伝える。
 const entrustable = (rule) => rule.strengths.includes('ask') && rule.strengths.includes('allow');
 
@@ -482,14 +477,6 @@ export function readRules(declaration) {
   const rules = {};
   const ignored = [];
   const slot = (kind) => (rules[kind] ??= { all: null, table: new Map() });
-  for (const entry of list(source.delegated)) {
-    const at = entry.indexOf(':');
-    const kind = at < 0 ? entry : entry.slice(0, at);
-    if (!DELEGABLE.includes(kind)) continue;
-    if (at < 0) slot(kind).all = 'allow';
-    else slot(kind).table.set(entry.slice(at + 1), 'allow');
-  }
-  if (source.allowAiAttribution === true) slot('attribution').all = 'allow';
   if (source.rules !== undefined && !isTable(source.rules)) ignored.push('"rules"');
   for (const [name, value] of Object.entries(isTable(source.rules) ? source.rules : {})) {
     // 設定ファイルのキーは、利用者が書いた文字列である。constructor のような、どのオブジェクトにもある名前を決まりとして読まない。
@@ -498,10 +485,8 @@ export function readRules(declaration) {
       ignored.push(`"${name}"`);
       continue;
     }
-    // `rules` に書いた決まりは、古い項目から読んだ指定を残さない。読めない行でも残さず、既定の強さ(確認かブロック)にする。
-    rules[rule.kind] = { all: null, table: new Map() };
     if (typeof value === 'string') {
-      if (rule.strengths.includes(value)) rules[rule.kind].all = value;
+      if (rule.strengths.includes(value)) slot(rule.kind).all = value;
       else ignored.push(written(name, undefined, value));
       continue;
     }
@@ -515,7 +500,7 @@ export function readRules(declaration) {
       else ignored.push(written(name, pattern, strength));
     }
   }
-  const result = { rules, protected: list(source.protected), ignored };
+  const result = { rules, ignored };
   cache.set(source, result);
   return result;
 }
@@ -523,8 +508,7 @@ export function readRules(declaration) {
 // ある種類の、ある対象への強さ。名前がそのまま一致する行、glob で当たる行のうち厳しいもの、対象を絞らない指定、既定の順に読む。
 // 対象が分からない操作は、表のどの行にも当たりうるので、印の文字列で読んだ強さと、表のすべての行のうち、いちばん厳しい強さに
 // する。こうしないと、`{ "*": "allow", "v*": "ask" }` と書いたプロジェクトで、すべての tag をまとめて push する操作が、
-// `*` の行に名前で一致して通ってしまう。古い delegated から読んだ表には allow の行しか無いので、古い項目だけの設定では、
-// 印の文字列で読んだ強さ(これまでの判定)と変わらない。
+// `*` の行に名前で一致して通ってしまう。
 export function strengthOf(policy, kind, target) {
   const entry = policy.rules[kind];
   const fallback = entry?.all ?? RULES[NAME_OF[kind]]?.strengths[0];
@@ -535,12 +519,12 @@ export function strengthOf(policy, kind, target) {
   return typeof target === 'string' && !UNKNOWN.has(target) ? matched : strictest([matched, ...entry.table.values()]);
 }
 
-// 共有ブランチとして追加する名前。古い `protected` と、`git:push` か `git:rewrite` の表で確認にした名前である。
+// 共有ブランチとして追加する名前。`git:push` か `git:rewrite` の表で確認にした名前である。
 // 書き換えは push の一種なので、push を確認にしたブランチは、書き換えと削除も確認する。逆は成り立たないので、
 // push の判定(kind が 'push')には、`git:rewrite` にだけ書いた名前を入れない。
 export function sharedBranches(policy, kind) {
   const asked = (key) => [...(policy.rules[key]?.table ?? [])].filter(([, strength]) => strength === 'ask').map(([pattern]) => pattern);
-  return [...policy.protected, ...asked('push'), ...(kind === 'push' ? [] : asked('rewrite'))];
+  return [...asked('push'), ...(kind === 'push' ? [] : asked('rewrite'))];
 }
 
 // 任せた操作を、読める形で並べる。オーケストレーターのコンテキストに入れる。
@@ -618,9 +602,19 @@ function standing(role, shared = true) {
   return [`# ${RULES_TITLE}(続き)`, `## ${POLICY_TITLE}\n\n${schemaNote()}`, ...sections(role, ['main'])];
 }
 
-// `decisions` は 9.1.0 で非推奨にした。決めごとは、作業の手順なら AGENTS.md に、技術の選定や構成なら ARCHITECTURE.md に書く。
-// 10.0.0 で読むのをやめる。それまでは読み込み、オーケストレーターに移行を提案させる。
-const DECISIONS_NOTICE = '`.agents/dotagents.jsonc` の `decisions` は非推奨で、10.0.0 で読まれなくなる。利用者に、AGENTS.md か `ARCHITECTURE.md` に、中身に合わせて移すことを提案する。';
+// 10.0.0 で読むのをやめた項目(declaration.mjs の REMOVED)が残っているときの案内。黙って読まないと、利用者は書いたとおりに
+// 動いていると思い続けるので、利用者と話すオーケストレーターにだけ伝える。`protected` は、読まないと確認が外れる向きに
+// 変わるので、そのことを書く。ほかの 3 つは、確認が増えるか、ブロックに戻るか、文が届かなくなる向きである。
+const REMOVED_NOTICE = '`.agents/dotagents.jsonc` に、10.0.0 から読まない項目が残っている。書いてあった指定は働いておらず、既定の動作にしている。利用者に、項目ごとに次の先へ書き直して、その項目を消すことを提案する。';
+const PROTECTED_NOTICE = '`protected` に書いたブランチは、共有ブランチとして扱っておらず、そこへの push を確認していない。';
+
+function removedNotice(value) {
+  const keys = removedKeys(value);
+  if (!keys.length) return '';
+  const lines = [REMOVED_NOTICE, '', ...keys.map((key) => `- \`${key}\`: ${REMOVED[key]}`)];
+  if (keys.includes('protected')) lines.push('', PROTECTED_NOTICE);
+  return lines.join('\n');
+}
 
 // ビルダーとレビュアーが実行しないチェック。
 const HEAVY = { push: ['push 時', 'バッチを push する前'], release: ['リリース前', 'リリースの前'] };
@@ -638,12 +632,6 @@ const IGNORED_NOTICE = '`.agents/dotagents.jsonc` の `rules` に、決まりの
 function projectFacts({ role, value, error, declared }) {
   const parts = [];
   if (role === 'orchestrator' && error) parts.push(`dotagents.jsonc を読めなかったので、無いものとして動いている。次のエラーを利用者に伝える。\n\nエラー: ${error}`);
-  const decisions = list(value.decisions);
-  if (decisions.length) {
-    const lines = ['## 決定事項', '', ...decisions.map((line) => `- ${line}`)];
-    if (role === 'orchestrator') lines.push('', DECISIONS_NOTICE);
-    parts.push(lines.join('\n'));
-  }
   const checks = CHECK_STAGES.filter((key) => typeof value.checks?.[key] === 'string' && value.checks[key]);
   if (checks.length) {
     const lines = ['## チェックのコマンド', '', ...checks.map((key) => `- ${key}: \`${value.checks[key]}\``)];
@@ -658,12 +646,14 @@ function projectFacts({ role, value, error, declared }) {
     const allowed = allowedOperations(rules);
     if (allowed.length) parts.push(`## 委任された操作\n\n次の操作は、利用者に確認せずに進める: ${allowed.join('、')}`);
     if (rules.ignored.length) parts.push(`## 読めなかった決まり\n\n${IGNORED_NOTICE}\n\n${rules.ignored.map((line) => `- \`${line}\``).join('\n')}`);
+    const removed = removedNotice(value);
+    if (removed) parts.push(`## 読まない項目\n\n${removed}`);
   }
   return parts.length ? [`# ${SETTINGS_TITLE}`, ...parts].join('\n\n') : '';
 }
 
 // ロールが毎回読む文の字数。hook が入れる文に、ホストが入れるエージェントの定義の本文を加えて数える。
-// `dotagents.jsonc` から導いた事実(決定、チェックのコマンド)は、プロジェクトが持つものなので数えない。
+// `dotagents.jsonc` から導いた事実(チェックのコマンド、委任された操作)は、プロジェクトが持つものなので数えない。
 // README の字数の目安と、Codex に切らずに渡せるかの確認に使う。
 export function standingSize(role) {
   const body = roles().find((definition) => definition.name === role)?.body ?? '';
@@ -1038,7 +1028,7 @@ export function scheduled(text) {
 //   { decision: 'ask', … }       利用者に確かめる(確かめる手段のあるホストでだけ返す)
 //
 // 確かめるのは、外部に影響する操作と、確認ルールそのものを動かす操作だけにする。プロジェクトが `dotagents.jsonc` の
-// `rules`(と、古い `delegated`)で任せた操作は通す。読めない形は通す。判定の誤りで、作業そのものを止めないためである。
+// `rules` で任せた操作は通す。読めない形は通す。判定の誤りで、作業そのものを止めないためである。
 // 定期実行で動く workflow の追加だけは、書き込みの中身を読めないときに止める。ファイルを編集するツールで書き直せば、読めるからである。
 // 決まりの名前と、決まりごとに書ける強さは、rules.mjs が持つ。
 // これは誤りを防ぐ仕掛けで、隔離ではない。スクリプトの中に隠した操作までは読まない。
@@ -1651,8 +1641,7 @@ export function decide(request, given) {
   const tools = remembered(given ?? runners());
   const { value: declaration } = readDeclaration(request.cwd);
   if (request.tool === 'shell') {
-    // AI の関与を示す記述は、既定でブロックする。プロジェクトが `rules` の `"agent:credit-ai": "allow"`(か、古い
-    // `"allowAiAttribution": true`)を書いたときだけ通す。
+    // AI の関与を示す記述は、既定でブロックする。プロジェクトが `rules` の `"agent:credit-ai": "allow"` を書いたときだけ通す。
     const stamp = strengthOf(readRules(declaration), 'attribution') !== 'allow' ? attribution(request.command, request.cwd) : null;
     if (stamp) return { decision: 'deny', kind: 'attribution', reason: stamp };
     const slow = pace(request, declaration);

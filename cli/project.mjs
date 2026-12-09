@@ -18,7 +18,7 @@ import { sharedText } from '../plugin/src/context.mjs';
 import { antigravityAgent, claudeAgent, codexAgent, roles } from '../plugin/src/roles.mjs';
 import { BUNDLE_FILE, PLACED_DIR, PLACED_RECORD, PLUGIN_ROOT } from '../plugin/src/root.mjs';
 import { nameSkills } from '../plugin/src/skills.mjs';
-import { list } from '../plugin/src/declaration.mjs';
+import { removedKeys } from '../plugin/src/declaration.mjs';
 import { parseJsonc } from '../plugin/src/jsonc.mjs';
 import { editJsonText } from './jsontext.mjs';
 import { removeTopLevel, setTopLevelString } from './jsonctext.mjs';
@@ -455,12 +455,11 @@ export function projectRoot(dir) {
   return resolved;
 }
 
-// 設定ファイルの `decisions`(9.1.0 で非推奨、10.0.0 で読まなくなる)。AGENTS.md に移してもらうために、文字列の項目を返す。
-// 読めない、無い、空のときは空にする。AGENTS.md は利用者の指示ファイルなので、ここでは書かない。
-function leftDecisions(root) {
+// 設定ファイルに残っている、10.0.0 で読むのをやめた項目の名前。書き直してもらうために返す。読めない、無いときは空にする。
+// 設定ファイルは利用者が書くものなので、ここでは書き直さない。
+function leftRemoved(root) {
   try {
-    const value = parseJsonc(readFile(root, DECLARATION_FILE)?.toString('utf8') ?? '');
-    return isObject(value) ? list(value.decisions) : [];
+    return removedKeys(parseJsonc(readFile(root, DECLARATION_FILE)?.toString('utf8') ?? ''));
   } catch {
     return [];
   }
@@ -488,7 +487,7 @@ export function sync(dir, { force = false } = {}) {
   const recordText = recordOf(next);
   if (readFile(root, RECORD)?.toString('utf8') !== recordText) changes.set(RECORD, Buffer.from(recordText));
   const applied = apply(root, changes);
-  return { root, from: record?.version ?? null, to: VERSION, changes: applied, old, decisions: leftDecisions(root) };
+  return { root, from: record?.version ?? null, to: VERSION, changes: applied, old, removed: leftRemoved(root) };
 }
 
 export function remove(dir) {
