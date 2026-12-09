@@ -330,7 +330,7 @@ export function namingFor(host, placed = PLACED) {
 }
 
 // 配っているスキルの名前。hook の入口(tools/bundle.mjs が作る)には、名前の並びを埋め込む。リポジトリーに置いた本体は skills/ を持たない。
-export const skillNames = () => ["architecture","ci","documents","layered","prompting","releases","test-inventory","testing","triage"];
+export const skillNames = () => ["architecture","ci","documents","layered","prompting","releases","test-inventory","test-selection","testing","triage"];
 
 // 文の中のスキルを指す箇所を、naming の名前に置き換える。配っていないスキルを指していれば止める。
 export function nameSkills(text, naming) {
