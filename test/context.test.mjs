@@ -142,13 +142,13 @@ test('dotagents.jsonc は注釈と末尾のカンマを許し、古い dotagents
   }
 });
 
-// 10.0.0 で読むのをやめた項目は、残っていても読まない。黙って読まないと、利用者は書いたとおりに動いていると思い続けるので、
+// 9.5.0 で読むのをやめた項目は、残っていても読まない。黙って読まないと、利用者は書いたとおりに動いていると思い続けるので、
 // 書き直す先を、利用者と話すオーケストレーターにだけ伝える。
 test('読むのをやめた項目が残っているときだけ、オーケストレーターに、書き直す先の案内が入る', () => {
   const cwd = project({ protected: ['staging'], delegated: ['push:develop', 'tag'], allowAiAttribution: true, decisions: ['コントラストは指摘しない'] });
   for (const host of ['claude', 'codex']) {
     const text = contextFor({ role: 'orchestrator', cwd, host });
-    assert.match(text, /## 読まない項目\n\n`\.agents\/dotagents\.jsonc` に、10\.0\.0 から読まない項目が残っている。書いてあった指定は働いておらず、既定の動作にしている。利用者に、項目ごとに次の先へ書き直して、その項目を消すことを提案する。\n\n- `protected`: /, host);
+    assert.match(text, /## 読まない項目\n\n`\.agents\/dotagents\.jsonc` に、9\.5\.0 から読まない項目が残っている。書いてあった指定は働いておらず、既定の動作にしている。利用者に、項目ごとに次の先へ書き直して、その項目を消すことを提案する。\n\n- `protected`: /, host);
     assert.match(text, /^- `protected`: `rules` の `"git:push": \{ "<ブランチ>": "ask" \}`$/m, host);
     assert.match(text, /^- `delegated`: `rules` に、決まりごとの `allow`\(例: `push:develop` は `"git:push": \{ "develop": "allow" \}`、`tag` は `"git:push-tag": "allow"`\)$/m, host);
     assert.match(text, /^- `allowAiAttribution`: `rules` の `"agent:credit-ai": "allow"`$/m, host);
@@ -158,7 +158,7 @@ test('読むのをやめた項目が残っているときだけ、オーケス�
     // 書いてあった指定は、どれも働いていない。
     assert.doesNotMatch(text, /確認せずに進める|## 決定事項|コントラストは指摘しない/, host);
   }
-  for (const role of ['builder', 'reviewer', 'worker']) assert.doesNotMatch(contextFor({ role, cwd }), /読まない項目|10\.0\.0|コントラストは指摘しない/, role);
+  for (const role of ['builder', 'reviewer', 'worker']) assert.doesNotMatch(contextFor({ role, cwd }), /読まない項目|9\.5\.0|コントラストは指摘しない/, role);
   // 残っている項目だけを並べる。値が空でも、残っていれば並べる。protected が無ければ、確認が外れる話は書かない。
   const some = contextFor({ role: 'orchestrator', cwd: project({ delegated: [], decisions: [], rules: { 'git:push-tag': 'allow' } }) });
   assert.match(some, /^- `delegated`: /m);
@@ -166,7 +166,7 @@ test('読むのをやめた項目が残っているときだけ、オーケス�
   assert.doesNotMatch(some, /^- `protected`: |^- `allowAiAttribution`: |push を確認していない/m);
   assert.match(some, /確認せずに進める: tag の push$/m);
   for (const declaration of [{}, { rules: { 'git:push': { staging: 'ask' }, 'agent:credit-ai': 'allow' } }, { checks: { push: 'npm test' }, style: { git: 'trunk' }, outward: ['x'] }]) {
-    for (const role of ['orchestrator', 'builder', 'reviewer', 'worker']) assert.doesNotMatch(contextFor({ role, cwd: project(declaration) }), /読まない項目|10\.0\.0/, `${role}: ${JSON.stringify(declaration)}`);
+    for (const role of ['orchestrator', 'builder', 'reviewer', 'worker']) assert.doesNotMatch(contextFor({ role, cwd: project(declaration) }), /読まない項目|9\.5\.0/, `${role}: ${JSON.stringify(declaration)}`);
   }
 });
 

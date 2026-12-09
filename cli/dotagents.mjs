@@ -45,12 +45,12 @@ function oldLines(old) {
   return ['', `古い参照を外しました。GitHub の ${REPOSITORY} から入れる参照で、リポジトリーに置いたものと両方が有効になるためです(remove では元に戻しません):`, ...old.flatMap(({ rel, items }) => items.map((item) => `  ${rel}: ${item}`))];
 }
 
-// 設定ファイルに、10.0.0 で読むのをやめた項目が残っているときの案内。書き直す先を示す。項目は書き換えない。
+// 設定ファイルに、9.5.0 で読むのをやめた項目が残っているときの案内。書き直す先を示す。項目は書き換えない。
 function removedLines(removed) {
   if (!removed.length) return [];
   return [
     '',
-    '設定ファイル(.agents/dotagents.jsonc)に、10.0.0 から読まない項目が残っています。書いてあった指定は働かず、既定の動作になります。項目ごとに次の先へ書き直して、その項目を消してください。sync は、これらの項目を書き換えません。',
+    '設定ファイル(.agents/dotagents.jsonc)に、9.5.0 から読まない項目が残っています。書いてあった指定は働かず、既定の動作になります。項目ごとに次の先へ書き直して、その項目を消してください。sync は、これらの項目を書き換えません。',
     '',
     ...removed.map((key) => `- \`${key}\`: ${REMOVED[key]}`),
     ...(removed.includes('protected') ? ['', '`protected` に書いたブランチは、共有ブランチとして扱われず、そこへの push は確認されません。'] : []),

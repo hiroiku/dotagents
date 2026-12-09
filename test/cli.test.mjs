@@ -329,7 +329,7 @@ test('sync は、設定ファイルの $schema を置いた本体の schema に�
   }
 });
 
-// 10.0.0 で読むのをやめた項目。設定ファイルの項目は利用者が書くものなので、sync は書き直す先の案内だけを出し、項目を書き換えない。
+// 9.5.0 で読むのをやめた項目。設定ファイルの項目は利用者が書くものなので、sync は書き直す先の案内だけを出し、項目を書き換えない。
 test('sync は、設定ファイルに読むのをやめた項目が残っていれば、書き直す先の案内を出し、その項目を書き換えない', () => {
   const DECLARATION = '.agents/dotagents.jsonc';
   const root = repo();
@@ -340,7 +340,7 @@ test('sync は、設定ファイルに読むのをやめた項目が残ってい
   for (const times of [1, 2]) {
     const result = cli('sync', root);
     assert.equal(result.status, 0, result.err);
-    assert.match(result.out, /\n設定ファイル\(\.agents\/dotagents\.jsonc\)に、10\.0\.0 から読まない項目が残っています。書いてあった指定は働かず、既定の動作になります。項目ごとに次の先へ書き直して、その項目を消してください。sync は、これらの項目を書き換えません。\n\n- `protected`: /, `${times} 回目`);
+    assert.match(result.out, /\n設定ファイル\(\.agents\/dotagents\.jsonc\)に、9\.5\.0 から読まない項目が残っています。書いてあった指定は働かず、既定の動作になります。項目ごとに次の先へ書き直して、その項目を消してください。sync は、これらの項目を書き換えません。\n\n- `protected`: /, `${times} 回目`);
     for (const line of ['- `protected`: `rules` の `"git:push": { "<ブランチ>": "ask" }`', '- `delegated`: `rules` に、決まりごとの `allow`(例: `push:develop` は `"git:push": { "develop": "allow" }`、`tag` は `"git:push-tag": "allow"`)', '- `allowAiAttribution`: `rules` の `"agent:credit-ai": "allow"`', '- `decisions`: AGENTS.md(作業の手順)か `ARCHITECTURE.md`(技術の選定、構成、配置、不変条件)']) {
       assert.ok(result.out.includes(`\n${line}\n`), `${times} 回目: ${line}\n${result.out}`);
     }
@@ -350,7 +350,7 @@ test('sync は、設定ファイルに読むのをやめた項目が残ってい
     assert.equal(read(root, 'AGENTS.md'), agents);
   }
   // 変えるファイルが無いときも出す。
-  assert.match(cli('sync', root).out, /変えるファイルはありません[\s\S]*10\.0\.0 から読まない項目が残っています/);
+  assert.match(cli('sync', root).out, /変えるファイルはありません[\s\S]*9\.5\.0 から読まない項目が残っています/);
   // 残っている項目だけを並べる。値が空でも、残っていれば並べる。protected が無ければ、確認が外れる話は書かない。
   const some = repo();
   write(some, DECLARATION, '{ "decisions": [], "rules": { "git:push-tag": "allow" } }\n');
@@ -366,7 +366,7 @@ test('sync は、設定ファイルに読むのをやめた項目が残ってい
     if (text !== null) write(other, DECLARATION, text);
     const result = cli('sync', other);
     assert.equal(result.status, 0, result.err);
-    assert.doesNotMatch(result.out, /10\.0\.0|読まない項目/, String(text));
+    assert.doesNotMatch(result.out, /9\.5\.0|読まない項目/, String(text));
   }
 });
 

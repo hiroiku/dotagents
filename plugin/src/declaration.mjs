@@ -9,7 +9,7 @@
 //
 // どちらも、確認ルールを動かすか、hook がブロックするコマンドを決める。書き換えは、それ自体を確かめる(guard.mjs の policy)。
 //
-// 10.0.0 で読むのをやめた項目(下の REMOVED)は、残っていても読まない。書いてあった指定は働かず、既定の動作になる。
+// 9.5.0 で読むのをやめた項目(下の REMOVED)は、残っていても読まない。書いてあった指定は働かず、既定の動作になる。
 // 残っているあいだは、書き直す先を、オーケストレーターのコンテキスト(context.mjs)と `sync` の出力(cli/)が案内する。
 // `style`(git と設計のスタイルの選択)と `outward` も読まない。こちらは案内も出さない。
 //
@@ -25,7 +25,7 @@ export const DECLARATION = path.join('.agents', 'dotagents.jsonc');
 export const KEYS = ['$schema', 'rules', 'checks'];
 export const CHECK_STAGES = ['edit', 'commit', 'push', 'release'];
 const POLICY_KEYS = ['rules', 'checks'];
-// 10.0.0 で読むのをやめた項目と、書き直す先。値は、案内(context.mjs、cli/)の箇条書きにそのまま入れる。
+// 9.5.0 で読むのをやめた項目と、書き直す先。値は、案内(context.mjs、cli/)の箇条書きにそのまま入れる。
 export const REMOVED = {
   protected: '`rules` の `"git:push": { "<ブランチ>": "ask" }`',
   delegated: '`rules` に、決まりごとの `allow`(例: `push:develop` は `"git:push": { "develop": "allow" }`、`tag` は `"git:push-tag": "allow"`)',

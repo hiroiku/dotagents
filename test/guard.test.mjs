@@ -243,7 +243,7 @@ test('弱められない決まりと、その決まりに書けない強さは�
   assert.deepEqual(readRules({}).ignored, []);
 });
 
-// 10.0.0 で読むのをやめた項目は、書いてあっても判定を変えない。protected は、読まないと確認が外れる向きに変わるので、
+// 9.5.0 で読むのをやめた項目は、書いてあっても判定を変えない。protected は、読まないと確認が外れる向きに変わるので、
 // オーケストレーターへの案内(context.test.mjs)と sync の案内(cli.test.mjs)で伝える。
 test('読むのをやめた protected、delegated、allowAiAttribution、decisions は、書いても既定のまま動く', () => {
   const declaration = { protected: ['staging'], delegated: ['push', 'tag', 'merge', 'release:v*'], allowAiAttribution: true, decisions: ['a'] };
@@ -369,7 +369,7 @@ test('dotagents.jsonc の書き換えは、線が動くときだけ確かめる'
   assert.equal(edit(commented.replace('"develop"', '"*"')).kind, 'policy');
   // 古い名前の dotagents.json は読まれないので、書き換えも確かめない。
   assert.equal(decide({ tool: 'edit', file: '.agents/dotagents.json', after: wider, cwd, role: 'orchestrator', canAsk: true }, tools), null);
-  // style と、10.0.0 で読むのをやめた項目は読まれず、足しても、確かめる線を動かさない。
+  // style と、9.5.0 で読むのをやめた項目は読まれず、足しても、確かめる線を動かさない。
   assert.equal(edit(JSON.stringify({ $schema: 'a', rules: narrow, style: { git: 'trunk' }, protected: ['staging'], delegated: ['push'], allowAiAttribution: true, decisions: ['a'] })), null);
 });
 

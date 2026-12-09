@@ -65,13 +65,13 @@ test('schema は JSON Schema として読める形で、項目に日本語の説
 test('schema の項目は、ハーネスが読む項目と一致する', () => {
   assert.deepEqual(Object.keys(schema.properties).sort(), [...KEYS].sort());
   assert.deepEqual(Object.keys(schema.properties.checks.properties).sort(), [...CHECK_STAGES].sort());
-  // 知らない項目は、書き間違いとして示す。もう読まれない style と outward、10.0.0 で読むのをやめた項目も、ここで示される。
+  // 知らない項目は、書き間違いとして示す。もう読まれない style と outward、9.5.0 で読むのをやめた項目も、ここで示される。
   assert.equal(schema.additionalProperties, false);
   assert.equal(schema.properties.checks.additionalProperties, false);
 });
 
 // 読むのをやめた項目は、schema から消す。残しておくと、エディターが補完に出し、書けるものに見える。
-test('schema は、10.0.0 で読むのをやめた項目を持たず、書いてあれば誤りとして示し、書き直す先を先頭の説明に書く', () => {
+test('schema は、9.5.0 で読むのをやめた項目を持たず、書いてあれば誤りとして示し、書き直す先を先頭の説明に書く', () => {
   assert.deepEqual(Object.keys(REMOVED).sort(), ['allowAiAttribution', 'decisions', 'delegated', 'protected']);
   for (const key of Object.keys(REMOVED)) {
     assert.equal(schema.properties[key], undefined, key);
@@ -80,7 +80,7 @@ test('schema は、10.0.0 で読むのをやめた項目を持たず、書いて
   for (const value of [{ protected: ['staging'] }, { delegated: ['push:develop'] }, { allowAiAttribution: true }, { decisions: ['a'] }]) {
     assert.deepEqual(errors(schema, value), [`$.${Object.keys(value)[0]}: 知らない項目`], JSON.stringify(value));
   }
-  assert.match(schema.description, /10\.0\.0 から読まない `protected`、`delegated`、`allowAiAttribution` は `rules` に、`decisions` は AGENTS\.md か `ARCHITECTURE\.md` に書き直してください。/);
+  assert.match(schema.description, /9\.5\.0 から読まない `protected`、`delegated`、`allowAiAttribution` は `rules` に、`decisions` は AGENTS\.md か `ARCHITECTURE\.md` に書き直してください。/);
   // 非推奨と示す項目は無い。読む項目か、読まない項目かの、どちらかである。
   for (const [name, node] of Object.entries(schema.properties)) assert.equal(node.deprecated, undefined, name);
   // 読む項目の説明は、読まない項目に触れない。

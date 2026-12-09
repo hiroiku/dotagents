@@ -148,7 +148,7 @@ Antigravity で守れない決まり:
 
 `rules` には、決まりごとに、hook がどう当てるかを書きます。キーが決まりの名前で、値が強さです。強さは、`deny`(hook がブロックして、理由をエージェントに返す)、`ask`(hook が利用者に確認する)、`allow`(決まりを当てない)です。対象ごとに変えるときは、値を「対象: 強さ」の表にします。強さは、いつも末端の値になります。決まりの名前の接頭辞は、使ったコマンドではなく、変わる先を表します。`git:` は共有リポジトリーの履歴、`github:` は GitHub の上の物、`ci:` は CI の構成です。決まりごとに、書ける強さは限られます。確認の線そのものを動かす決まり(共有ブランチの書き換え、ブランチ保護の迂回、このファイルの書き換え)は、弱められません。読めない行は既定のまま動き、オーケストレーターが、その行を利用者に伝えます。
 
-古い項目の `protected`、`delegated`、`allowAiAttribution`、`decisions` は、10.0.0 から読みません。書いてあった指定は働かず、既定の動作になります。`protected` に書いたブランチは、共有ブランチとして扱われなくなり、そこへの push が確認されなくなります。`protected`、`delegated`、`allowAiAttribution` は `rules` に、`decisions` は `AGENTS.md` か `ARCHITECTURE.md` に書き直してください。残っているあいだは、オーケストレーターが書き直しを提案し、`sync` が項目ごとの書き直す先を表示します(どちらも、ファイルを書き換えません)。
+古い項目の `protected`、`delegated`、`allowAiAttribution`、`decisions` は、9.5.0 から読みません。書いてあった指定は働かず、既定の動作になります。`protected` に書いたブランチは、共有ブランチとして扱われなくなり、そこへの push が確認されなくなります。`protected`、`delegated`、`allowAiAttribution` は `rules` に、`decisions` は `AGENTS.md` か `ARCHITECTURE.md` に書き直してください。残っているあいだは、オーケストレーターが書き直しを提案し、`sync` が項目ごとの書き直す先を表示します(どちらも、ファイルを書き換えません)。
 
 各項目の意味と、いつ書くかは、[`plugin/schema/dotagents.schema.json`](../plugin/schema/dotagents.schema.json) の `description` の 1 か所にだけ書いています。エージェントには、セッションの開始時に、このファイルのパスを伝えます。
 

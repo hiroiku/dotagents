@@ -215,7 +215,7 @@ export function parseJsonc(text) {
 //
 // どちらも、確認ルールを動かすか、hook がブロックするコマンドを決める。書き換えは、それ自体を確かめる(guard.mjs の policy)。
 //
-// 10.0.0 で読むのをやめた項目(下の REMOVED)は、残っていても読まない。書いてあった指定は働かず、既定の動作になる。
+// 9.5.0 で読むのをやめた項目(下の REMOVED)は、残っていても読まない。書いてあった指定は働かず、既定の動作になる。
 // 残っているあいだは、書き直す先を、オーケストレーターのコンテキスト(context.mjs)と `sync` の出力(cli/)が案内する。
 // `style`(git と設計のスタイルの選択)と `outward` も読まない。こちらは案内も出さない。
 //
@@ -228,7 +228,7 @@ export const DECLARATION = path.join('.agents', 'dotagents.jsonc');
 export const KEYS = ['$schema', 'rules', 'checks'];
 export const CHECK_STAGES = ['edit', 'commit', 'push', 'release'];
 const POLICY_KEYS = ['rules', 'checks'];
-// 10.0.0 で読むのをやめた項目と、書き直す先。値は、案内(context.mjs、cli/)の箇条書きにそのまま入れる。
+// 9.5.0 で読むのをやめた項目と、書き直す先。値は、案内(context.mjs、cli/)の箇条書きにそのまま入れる。
 export const REMOVED = {
   protected: '`rules` の `"git:push": { "<ブランチ>": "ask" }`',
   delegated: '`rules` に、決まりごとの `allow`(例: `push:develop` は `"git:push": { "develop": "allow" }`、`tag` は `"git:push-tag": "allow"`)',
@@ -602,10 +602,10 @@ function standing(role, shared = true) {
   return [`# ${RULES_TITLE}(続き)`, `## ${POLICY_TITLE}\n\n${schemaNote()}`, ...sections(role, ['main'])];
 }
 
-// 10.0.0 で読むのをやめた項目(declaration.mjs の REMOVED)が残っているときの案内。黙って読まないと、利用者は書いたとおりに
+// 9.5.0 で読むのをやめた項目(declaration.mjs の REMOVED)が残っているときの案内。黙って読まないと、利用者は書いたとおりに
 // 動いていると思い続けるので、利用者と話すオーケストレーターにだけ伝える。`protected` は、読まないと確認が外れる向きに
 // 変わるので、そのことを書く。ほかの 3 つは、確認が増えるか、ブロックに戻るか、文が届かなくなる向きである。
-const REMOVED_NOTICE = '`.agents/dotagents.jsonc` に、10.0.0 から読まない項目が残っている。書いてあった指定は働いておらず、既定の動作にしている。利用者に、項目ごとに次の先へ書き直して、その項目を消すことを提案する。';
+const REMOVED_NOTICE = '`.agents/dotagents.jsonc` に、9.5.0 から読まない項目が残っている。書いてあった指定は働いておらず、既定の動作にしている。利用者に、項目ごとに次の先へ書き直して、その項目を消すことを提案する。';
 const PROTECTED_NOTICE = '`protected` に書いたブランチは、共有ブランチとして扱っておらず、そこへの push を確認していない。';
 
 function removedNotice(value) {
