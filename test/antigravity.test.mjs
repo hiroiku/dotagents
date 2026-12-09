@@ -55,7 +55,8 @@ test('生成した Antigravity の置き場は、plugin/ から作り直して�
 test('Antigravity の置き場は、ルールにどのロールにも入る既定のルールを、エージェントに同じ本文と Antigravity の道具を持つ', () => {
   const files = build();
   assert.equal(files.get('rules/AGENTS.md'), `${sharedText('bare')}\n`);
-  assert.ok(files.get('rules/AGENTS.md').includes(coreText('layered')) && !files.get('rules/AGENTS.md').includes(coreText('progress')));
+  // スキルを指す箇所は、Antigravity での名前に置き換わる。スキルを指さない部分で、どのロールにも入る部分だけがあることを見る。
+  assert.ok(files.get('rules/AGENTS.md').includes(coreText('design')) && !files.get('rules/AGENTS.md').includes(coreText('progress')));
   // 1 つのルールのファイルは、24,000 バイトを超えると切られる(資料による)。
   assert.ok(Buffer.byteLength(files.get('rules/AGENTS.md')) < 24000);
   for (const role of roles()) {
